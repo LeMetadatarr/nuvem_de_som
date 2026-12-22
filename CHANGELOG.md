@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.2a1](https://github.com/LeMetadatarr/nuvem_de_som/tree/0.8.2a1) (2026-12-22)
+
+[Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/0.8.1a2...0.8.2a1)
+
+**Merged pull requests:**
+
+- fix: remove the extra that requires arrkit, which is not on PyPI [\#42](https://github.com/LeMetadatarr/nuvem_de_som/pull/42) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.8.1a2](https://github.com/LeMetadatarr/nuvem_de_som/tree/0.8.1a2) (2026-12-22)
 
 [Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/0.8.1a1...0.8.1a2)
