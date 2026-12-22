@@ -2,7 +2,7 @@
 
 arrkit.net.request is replaced by a router that answers as the home page, its script bundle and API v2 do; the stream addresses point at a
 file server on 127.0.0.1. Every name is a placeholder and nothing reaches the real site. Run with `python -m pytest tests_arrkit`;
-arrkit (the `arr` extra) is needed."""
+arrkit, installed from a clone, is needed."""
 import contextlib
 import http.client
 import http.server
@@ -197,12 +197,6 @@ class Plugin(unittest.TestCase):
 
     def test_api_version_is_the_one_arrkit_speaks(self):
         self.assertEqual((arr.API_VERSION, arr.SoundCloud.API_VERSION, arr.SoundCloudClient.API_VERSION), (plugins.API_VERSION,) * 3)
-
-    def test_arrkit_is_an_extra_and_never_a_dependency(self):
-        with open(os.path.join(ROOT, "pyproject.toml"), "rb") as f:
-            project = tomllib.load(f)["project"]
-        self.assertFalse([d for d in project["dependencies"] if d.lower().startswith("arrkit")])
-        self.assertEqual(project["optional-dependencies"]["arr"], ["arrkit>=0.1.0a2"])
 
     def test_the_library_imports_without_arrkit(self):
         code = "import sys; sys.modules['arrkit'] = None; import nuvem_de_som; print('nuvem_de_som.arr' in sys.modules)"

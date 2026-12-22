@@ -1,12 +1,13 @@
 # Use from an arrkit app
 
-nuvem_de_som registers itself with apps built on arrkit (Musicarr and the other *arr-style apps) as an indexer and a download client, both named `soundcloud`. arrkit is not on PyPI, so the `arr` extra does not resolve from PyPI alone. An arrkit app's environment already holds arrkit; install the library into that environment and restart the app:
+nuvem_de_som registers itself with apps built on arrkit (Musicarr and the other *arr-style apps) as an indexer and a download client, both named `soundcloud`. The plugin needs arrkit 0.1.0a2 or later, and Python 3.12 or later. An arrkit app's environment already holds arrkit, so install the library into that environment and restart the app:
 
     uv pip install nuvem_de_som
 
-To install from a checkout into an environment without arrkit, point the resolver at a folder that holds the arrkit wheel:
+arrkit is not on PyPI. In an environment without it, install it from a clone of [LeMetadatarr/arrkit](https://github.com/LeMetadatarr/arrkit):
 
-    uv pip install --find-links <folder with the arrkit wheel> ".[arr]"
+    git clone https://github.com/LeMetadatarr/arrkit
+    uv pip install --prerelease=allow ./arrkit
 
 The app then lists `soundcloud` among its plugins, disabled. Add `soundcloud` to the app's enabled plugins, then create one indexer and one download client of implementation `soundcloud` in its settings. Nothing is called on a disabled plugin. Neither class is marked adult.
 
