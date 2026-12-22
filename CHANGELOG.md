@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.1a2](https://github.com/LeMetadatarr/nuvem_de_som/tree/0.8.1a2) (2026-12-22)
+
+[Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/0.8.1a1...0.8.1a2)
+
+**Merged pull requests:**
+
+- ci: run the release-label workflow on pull\_request [\#43](https://github.com/LeMetadatarr/nuvem_de_som/pull/43) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.8.1a1](https://github.com/LeMetadatarr/nuvem_de_som/tree/0.8.1a1) (2026-11-14)
 
 [Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/0.8.0a1...0.8.1a1)
