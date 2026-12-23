@@ -261,12 +261,12 @@ class Searching(Base):
         self.assertEqual((len(self.api_calls("/search/playlists")), len(self.api_calls("/search/tracks"))), (1, 0))
 
     def test_a_set_that_cannot_be_read_is_left_out(self):
-        self.site.sets = [None, playlist(10, "Quiet Album", [track(11, "One")])]
+        self.site.sets = [playlist(20, "Quiet Bad", ["x"]), playlist(10, "Quiet Album", [track(11, "One")])]
         found = self.indexer(search_in="sets").search({"term": "quiet"})
         self.assertEqual([r["guid"] for r in found], ["soundcloud:set:10"])
 
     def test_a_search_with_no_readable_set_is_an_error(self):
-        self.site.sets = [None, "x"]
+        self.site.sets = [playlist(20, "Quiet Bad", ["x"])]
         with self.assertRaises(IndexerError):
             self.indexer(search_in="sets").search({"term": "quiet"})
 
