@@ -1,6 +1,8 @@
 """The library raises its own errors, with no client_id; a track of a set keeps
 its own artist page; a restricted stream is not given as a full one."""
+import copy
 import json
+import pickle
 import traceback
 
 import pytest
@@ -286,3 +288,98 @@ def test_ytdlp_gives_a_preview_with_its_name(monkeypatch, caplog):
     with pytest.raises(Exception) as exc:
         sc.resolve_stream("https://soundcloud.com/a/b", allow_restricted=False)
     assert type(exc.value).__name__ == "StreamRestricted"
+
+
+GONE, OK = "https://soundcloud.com/gone", "https://soundcloud.com/ok"
+
+
+class ByProfile:
+    """Answers with the status of each profile address; followers can fail."""
+
+    def __init__(self, followers=200):
+        self.followers = followers
+
+    def get(self, url, params=None, **kw):
+        resp = requests.Response()
+        profile = (params or {}).get("url")
+        if url == RESOLVE:
+            resp.status_code = 404 if profile == GONE else 200
+            body = {"kind": "user", "id": 1, "username": "ok", "permalink_url": profile}
+        else:
+            resp.status_code = self.followers if url.endswith("/followers") else 200
+            body = {"collection": []}
+        resp._content = json.dumps(body).encode()
+        return resp
+
+
+def test_the_flat_crawl_skips_a_missing_seed():
+    sc = nds.SoundCloud(session=ByProfile())
+    sc._chain[1:] = []
+    assert [e.extra["artist_url"] for e in sc.crawl([GONE, OK])] == [OK]
+
+
+def test_the_flat_crawl_reports_an_unreadable_page_at_the_end(monkeypatch):
+    sc = nds.SoundCloudHTML(session=ByProfile())
+    blank = "https://soundcloud.com/blank"
+
+    def soup(url):
+        name = "" if url == blank else '<meta property="og:title" content="ok">'
+        return nds.BeautifulSoup(name, "html.parser")
+
+    monkeypatch.setattr(sc, "_get_soup", soup)
+    found = []
+    with pytest.raises(nds.Unavailable, match="blank"):
+        for entity in sc.crawl([blank, OK]):
+            found.append(entity.extra["artist_url"])
+    assert found == [OK]
+
+
+def test_a_missing_followers_endpoint_is_a_failure_of_the_crawl():
+    seen = set()
+    with pytest.raises(nds.Unavailable, match="followers"):
+        list(api_of(ByProfile(followers=404)).crawl([OK], seen=seen))
+    assert seen == set()
+
+
+def api_of(session):
+    return nds.SoundCloudAPI(session=session)
+
+
+def test_a_private_token_stays_out_of_the_log(monkeypatch, caplog, tmp_path):
+    private = "https://soundcloud.com/a/sets/x/s-Dummy123"
+    playlist = {"kind": "playlist", "tracks": [{"id": 1}]}
+    session = Session(lambda url: (200, [] if url.endswith("/tracks") else playlist))
+    assert list(api_of(session).get_tracks(private)) == []
+    assert "have no data" in caplog.text
+
+    sc = nds.SoundCloud(session=session)
+
+    def fail(url, **kw):
+        raise nds.UnreadableReply("only an HLS stream")
+
+    monkeypatch.setattr(sc._api, "download_track", fail)
+    monkeypatch.setattr(sc._ytdlp, "download_track", lambda url, **kw: None)
+    with caplog.at_level("DEBUG", logger="nuvem_de_som"):
+        sc.download_track(private, output_dir=str(tmp_path))
+    assert "API download failed" in caplog.text
+    assert "Dummy123" not in caplog.text
+
+
+@pytest.mark.parametrize("bad", [None, []])
+def test_a_transcoding_reply_of_another_shape_goes_to_the_next(bad):
+    track = stream_track(("progressive", "hls"))
+
+    def reply(url):
+        if url == RESOLVE:
+            return 200, track
+        return 200, bad if url.endswith("progressive") else {"url": "https://cdn.example/ok"}
+
+    assert api(reply).resolve_stream("https://soundcloud.com/a/b") == "https://cdn.example/ok"
+
+
+def test_a_saved_path_keeps_its_restriction_when_copied(tmp_path):
+    saved = nds.DownloadedTrack(tmp_path / "x.mp3")
+    saved.restriction = "preview"
+    for other in (copy.copy(saved), copy.deepcopy(saved),
+                  pickle.loads(pickle.dumps(saved))):
+        assert (other, other.restriction) == (saved, "preview")
