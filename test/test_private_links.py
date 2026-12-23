@@ -182,9 +182,24 @@ def test_the_log_of_an_archived_answer_hides_the_url_of_an_api_call(archive, cap
     assert "an archived page answers" in caplog.text and "DummyTok3n" not in caplog.text
 
 
-@pytest.mark.xfail(strict=True, reason="https://github.com/LeMetadatarr/unblock_requests/issues/76")
 def test_the_log_of_an_archived_answer_hides_the_token_of_a_direct_address(archive, caplog, monkeypatch):
     monkeypatch.setenv("NUVEM_WAYBACK_FALLBACK", "private")
     monkeypatch.setattr(CloudflareSession, "_via_wayback", answered)
     nds._get(default_session(), PRIVATE[0], "address")
     assert "DummyTok3n" not in caplog.text
+
+
+@pytest.mark.parametrize("path, shown", [
+    ("u/t/s-8Pjrp", "soundcloud.com/u/t***"),
+    ("u/t/S-AyZUd?si=1", "soundcloud.com/u/t***?si=1"),
+    # a track that only looks like a token: the masked log line is all that it costs
+    ("u/s-express", "soundcloud.com/u***"),
+])
+def test_a_part_that_can_be_a_token_is_masked_in_the_log_only(archive, caplog, monkeypatch, path, shown):
+    monkeypatch.setenv("NUVEM_WAYBACK_FALLBACK", "private")
+    asked = []
+    monkeypatch.setattr(CloudflareSession, "_via_wayback",
+                        lambda self, url, proxies=None: asked.append(url) or answered(self, url))
+    nds._get(default_session(), f"{SC}/{path}", "address")
+    assert asked == [f"{SC}/{path}"]
+    assert shown in caplog.text and path.split("/")[-1].split("?")[0] not in caplog.text
