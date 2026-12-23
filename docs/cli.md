@@ -1,119 +1,81 @@
-# CLI reference: `nds`
+# The nds command
+<!-- agent-hint
+covers: commands, options and players
+source: nuvem_de_som/cli.py
+generated: no
+verify: python ../.github/scripts/check_examples.py
+see: index.md
+-->
 
-Needs `pip install "nuvem_de_som[cli]"`.
+`nds` needs the `cli` extra. Each command sends requests to SoundCloud.
+
+```bash
+uv pip install --prerelease=allow "nuvem_de_som[cli]"
+```
 
 ## Global options
 
-```bash
-nds [--backend BACKEND] [--player PLAYER] COMMAND ...
+```text
+nds [--backend BACKEND] [--player PLAYER] COMMAND
 ```
 
-| Option | Default | Description |
-|---|---|---|
-| `--backend` / `-b` | `auto` | `auto` `api` `html` `ytdlp` |
-| `--player` | auto-detect | Player binary name or full path. Also read from the `NDS_PLAYER` environment variable. |
+| Option | Default | Meaning |
+| :--- | :--- | :--- |
+| `--backend`, `-b` | `auto` | `auto` is `SoundCloud`. `api`, `html` and `ytdlp` are one backend |
+| `--player` | the first one found | program name or full path, also from `NDS_PLAYER` |
 
-Backend mapping: `auto` maps to `SoundCloud`, `api` to `SoundCloudAPI`,
-`html` to `SoundCloudHTML`, and `ytdlp` to `SoundCloudYTDLP`.
-
----
-
-## nds search
-
-```bash
-nds search QUERY [--limit N] [--tracks | --people | --sets]
-```
-
-The default is `--tracks`. `nds search` shows a numbered list. Type a
-number to select an item, then `[p]lay`, `[d]ownload`, or `[b]ack`. Type
-`q` to quit.
+## search
 
 ```bash
 nds search "nuclear chill"
 nds search "acidkid" --people
-nds search "chill mixes" --sets
-nds search "lo-fi" --limit 50
+nds search "chill mixes" --sets --limit 50
 ```
 
----
+`--tracks` is the default and `--limit` is 25. For tracks, `nds` shows a numbered list. Type a number, then `p` to play, `d` to download or `b` to go back. Type `q` to stop. `--people` and `--sets` print the list and end.
 
-## nds browse
+## browse
 
 ```bash
-nds browse URL [--limit N]
+nds browse https://soundcloud.com/acidkid --limit 100
 ```
 
-`nds browse` loads all tracks from an artist profile or set URL (default
-limit 50) and enters the same interactive session as `search`.
+It loads the tracks of an artist or a set, 50 by default, and shows the same list as `search`.
 
-```bash
-nds browse https://soundcloud.com/acidkid
-nds browse https://soundcloud.com/acidkid/sets/beathop --limit 100
-```
-
----
-
-## nds play
-
-```bash
-nds play URL
-```
-
-`nds play` resolves a track URL to a direct stream and passes it to the
-audio player.
+## play
 
 ```bash
 nds play https://soundcloud.com/acidkid/piratech-nuclear-chill
-nds --player mpv play https://soundcloud.com/acidkid/piratech-nuclear-chill
 ```
 
----
+With `--backend html`, `play` takes the stream address from `SoundCloudAPI`.
 
-## nds download
+## download
 
 ```bash
-nds download URL [-o OUTPUT_DIR] [--playlist]
+nds download https://soundcloud.com/acidkid/piratech-nuclear-chill -o music
+nds download https://soundcloud.com/acidkid --playlist -o music
 ```
 
-| Option | Default | Description |
-|---|---|---|
-| `-o` / `--output-dir` | `.` | Destination directory |
-| `--playlist` / `-p` | off | Treat the URL as an artist or set page, and download all tracks |
+| Option | Default | Meaning |
+| :--- | :--- | :--- |
+| `-o`, `--output-dir` | `.` | folder of the files |
+| `-p`, `--playlist` | off | download all tracks of an artist or a set |
 
-```bash
-nds download https://soundcloud.com/acidkid/piratech-nuclear-chill
-nds download https://soundcloud.com/acidkid/piratech-nuclear-chill -o ~/Music
-nds download https://soundcloud.com/acidkid --playlist -o ~/Music
-```
+`download` does not work with `--backend html`, which has no download method.
 
----
+## Players
 
-## Playback
+With no `--player`, `nds` takes the first of `mpv`, `vlc`, `ffplay`, `mplayer`, `afplay` and `cvlc`.
 
-When `--player` and `NDS_PLAYER` are both unset, `nds` auto-detects a
-player in this order:
-
-**mpv**, vlc, ffplay, mplayer, afplay (macOS), cvlc
-
-Any binary that accepts a URL as its argument works, even if it is not on
-this list.
-
-```bash
-NDS_PLAYER=mpv nds play <url>
-NDS_PLAYER=/data/data/com.termux/files/usr/bin/mpv nds play <url>
-NDS_PLAYER="C:\Program Files\mpv\mpv.exe" nds play <url>
-```
-
-`nds` applies player-specific flags automatically:
-
-| Player | Flags |
-|---|---|
+| Player | Options that `nds` adds |
+| :--- | :--- |
 | `mpv` | `--no-video --really-quiet` |
-| `vlc` / `cvlc` | `--intf dummy --play-and-exit` |
+| `vlc`, `cvlc` | `--intf dummy --play-and-exit` |
 | `ffplay` | `-nodisp -autoexit -loglevel quiet` |
 | `mplayer` | `-really-quiet` |
-| `afplay` | (URL only, macOS built-in, local files only) |
-| anything else | URL as sole argument |
+| `afplay` | none, and it plays local files only |
+| another program | none, the address is the one argument |
 
 ---
-[← Transport](transport.md) · [Home](../README.md) · [API extras →](api.md)
+[← Prev](transport.md) · [Home](index.md) · [Next →](arrkit.md)

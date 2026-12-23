@@ -1,13 +1,24 @@
 # Use from an arrkit app
+<!-- agent-hint
+covers: indexer and download client for arrkit apps
+source: nuvem_de_som/arr.py
+generated: no
+verify: python ../.github/scripts/check_examples.py
+see: index.md
+-->
 
 nuvem_de_som registers itself with apps built on arrkit (Musicarr and the other *arr-style apps) as an indexer and a download client, both named `soundcloud`. The plugin needs arrkit 0.1.0a2 or later, and Python 3.12 or later. An arrkit app's environment already holds arrkit, so install the library into that environment and restart the app:
 
-    uv pip install nuvem_de_som
+```bash
+uv pip install --prerelease=allow nuvem_de_som
+```
 
 arrkit is not on PyPI. In an environment without it, install it from a clone of [LeMetadatarr/arrkit](https://github.com/LeMetadatarr/arrkit):
 
-    git clone https://github.com/LeMetadatarr/arrkit
-    uv pip install --prerelease=allow ./arrkit
+```bash
+git clone https://github.com/LeMetadatarr/arrkit
+uv pip install --prerelease=allow ./arrkit
+```
 
 The app then lists `soundcloud` among its plugins, disabled. Add `soundcloud` to the app's enabled plugins, then create one indexer and one download client of implementation `soundcloud` in its settings. Nothing is called on a disabled plugin. Neither class is marked adult.
 
@@ -67,3 +78,6 @@ A `Content-Length` header that is not a single whole number in ASCII digits (`+9
 ## Requests
 
 Every request to SoundCloud's API goes through `arrkit.net`: spaced by `delay`, retried as arrkit retries, with arrkit's User-Agent, and without browser impersonation or any bot-check handling. The library's own session factory (unblock_requests, curl-cffi) is not used; `SoundCloudAPI` is given a plain session instead, and a site that refuses the client is reported as an error. The library's client_id mechanism is unchanged: the id is read from the site's script bundles once per process and refreshed once when the API answers 401 or 403. Files are fetched from the stream address SoundCloud returns with the same User-Agent.
+
+---
+[← Prev](cli.md) · [Home](index.md)
