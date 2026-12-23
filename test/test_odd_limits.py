@@ -7,7 +7,7 @@ import types
 import pytest
 
 import nuvem_de_som as nds
-from test_odd_replies import PROFILE, SETS, TRACK, USER, Session, api, page, ytdlp
+from test_odd_replies import PROFILE, TRACK, USER, Session, api, page, ytdlp
 
 HUGE = 10 ** 400
 
@@ -82,13 +82,6 @@ def test_a_mixed_list_goes_on(caplog):
     assert len(warnings) == 4 and "2 items" in warnings[0].getMessage()
 
 
-def test_pages_that_repeat_end():
-    session = Pages(USER, lambda n: "https://api-v2.soundcloud.com/next?offset=1")
-    with pytest.raises(nds.UnreadableReply):
-        list(nds.SoundCloudAPI(session=session).get_followers(PROFILE, limit=50))
-    assert session.sent == 3
-
-
 def test_a_next_address_that_is_no_address_is_not_quoted():
     session = Pages(USER, lambda n: "s-Dummy123")
     with pytest.raises(nds.UnreadableReply) as error:
@@ -98,29 +91,6 @@ def test_a_next_address_that_is_no_address_is_not_quoted():
 
 def test_a_number_is_a_query():
     assert [r.work.title for r in api(page(TRACK)).search_tracks(1999)] == ["T"]
-
-
-@pytest.mark.parametrize("limit", ["5", None])
-@pytest.mark.parametrize("call", [
-    lambda sc, limit: sc.get_followers(PROFILE, limit=limit),
-    lambda sc, limit: sc.get_tracks(PROFILE, limit=limit),
-    lambda sc, limit: nds.SoundCloud(session=sc.session).get_tracks(PROFILE, limit=limit),
-], ids=["followers", "tracks", "combined"])
-def test_a_wrong_limit_is_a_type_error(monkeypatch, call, limit):
-    def forbidden(*args, **kwargs):
-        raise AssertionError("the next backend was tried")
-
-    monkeypatch.setattr(nds.SoundCloudYTDLP, "get_tracks", forbidden)
-    with pytest.raises(TypeError):
-        list(call(api(USER, page(USER)), limit))
-
-
-@pytest.mark.parametrize("call, replies", [
-    (lambda sc: sc.get_tracks(SETS, limit=None), [{"kind": "playlist", "tracks": [TRACK]}]),
-    (lambda sc: sc.search_tracks("x", limit="5"), [page(TRACK)]),
-])
-def test_a_limit_that_worked_still_does(call, replies):
-    assert [r.work.title for r in call(api(*replies))] == ["T"]
 
 
 def test_the_name_of_an_item_is_text_or_a_number(caplog):

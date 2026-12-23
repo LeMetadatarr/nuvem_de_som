@@ -264,11 +264,15 @@ class _WrongArgument(TypeError):
     """The caller's mistake: no bad reply, and no reason to try another backend."""
 
 
-def _check_limit(limit) -> None:
-    try:
-        0 < limit
-    except TypeError:
-        raise _WrongArgument(f"limit must be a number, not {type(limit).__name__}") from None
+def _limit(value) -> int | None:
+    """``limit`` as a whole number; ``None`` is no limit."""
+    if value is None or isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, str) and re.fullmatch(r"\s*\d+\s*", value):
+        return int(value)
+    raise _WrongArgument(f"limit must be a whole number or None, not {type(value).__name__}")
 
 
 def _debug(what: str, exc: Exception) -> None:
@@ -882,11 +886,15 @@ class SoundCloudAPI(SoundCloudBase):
               may_lack: bool = False) -> Iterator:
         """The items of the pages of *endpoint*, at most *limit*. With
         *may_lack*, the first page may lack its list."""
-        _check_limit(limit)
+        limit = sys.maxsize if limit is None else limit
         items, collected, bad_pages, seen = _Items(what), 0, 0, set()
         while endpoint and collected < limit:
             if endpoint in seen:
-                raise UnreadableReply(f"{what}: the pages repeat")
+                if not items.read:
+                    raise UnreadableReply(f"{what}: the pages repeat")
+                # an error would drop the items that were read
+                log.warning("%s: the pages repeat, so the list ends here", what)
+                break
             seen.add(endpoint)
             page = self._page(endpoint, may_lack=may_lack, limit=min(size, limit - collected),
                               linked_partitioning=1)
@@ -937,6 +945,7 @@ class SoundCloudAPI(SoundCloudBase):
         }
 
     def _search(self, kind: str, query: str, limit: int, convert) -> Iterator:
+        limit = _limit(limit)
         what = _clean(f"SoundCloud search {kind} {str(query).split('?')[0]}")
         with _reading(what):
             data = self._page(f"https://api-v2.soundcloud.com/search/{kind}",
@@ -986,6 +995,7 @@ class SoundCloudAPI(SoundCloudBase):
 
     def get_tracks(self, url: str, limit: int = 200) -> Iterator[Release]:
         what = _clean(f"SoundCloud tracks of {url.split('?')[0]}")
+        limit = _limit(limit)
         with _reading(what):
             resource = self._resolve(url)
             kind = _kind(resource, url)
@@ -1006,8 +1016,6 @@ class SoundCloudAPI(SoundCloudBase):
         tracks = resource.get("tracks")
         if not isinstance(tracks, list):
             raise UnreadableReply(f"{what}: the set has no list of tracks")
-        if limit is not None:
-            _check_limit(limit)
         tracks = tracks[:limit]
         items = _Items(what)
         # a long set names its later tracks by id only
@@ -1112,6 +1120,7 @@ class SoundCloudAPI(SoundCloudBase):
 
     def _people(self, profile_url: str, kind: str, limit: int) -> Iterator[Entity]:
         what = _clean(f"SoundCloud {kind} of {profile_url.split('?')[0]}")
+        limit = _limit(limit)
         with _reading(what):
             user_id = self._user_id(profile_url)
             yield from self._list(
@@ -1137,6 +1146,7 @@ class SoundCloudAPI(SoundCloudBase):
             user = track.get("user") or {}
             return self._track(track, user.get("permalink_url") or "")
 
+        limit = _limit(limit)
         with _reading(what):
             user_id = self._user_id(profile_url)
             # SoundCloud's web client reads a missing list here as empty; on a
@@ -1438,8 +1448,7 @@ class SoundCloudHTML(SoundCloudBase):
 
     def _results(self, kind: str, query: str, limit: int, convert) -> Iterator:
         what = _clean(f"SoundCloud page search {kind} {str(query).split('?')[0]}")
-        if limit is not None:
-            _check_limit(limit)
+        limit = _limit(limit)
         with _reading(what):
             soup = self._get_soup(
                 f"https://soundcloud.com/search/{kind}?q=" + urllib.parse.quote(str(query)))
@@ -1478,6 +1487,9 @@ class SoundCloudHTML(SoundCloudBase):
         """
         what = _clean(f"SoundCloud page tracks of {url.split('?')[0]}")
 
+        limit = _limit(limit)
+        limit = sys.maxsize if limit is None else limit
+
         def listed(item):
             h2 = item.find("h2", itemprop="name")
             links = h2.find_all("a") if h2 else []
@@ -1506,7 +1518,6 @@ class SoundCloudHTML(SoundCloudBase):
         with _reading(what):
             soup = self._get_soup(url)
             items, collected = _Items(what), 0
-            _check_limit(limit)
             if limit <= 0:
                 return
             for release in items.each(soup.find_all("article", itemprop="track"), listed):
@@ -1702,10 +1713,12 @@ class SoundCloudYTDLP(SoundCloudBase):
 
     def search_tracks(self, query: str, limit: int = 10) -> Iterator[Release]:
         what = _clean(f"SoundCloud search {query}")
+        limit = _limit(limit)
+        count = "all" if limit is None else limit
         with _reading(what):
             with self._ydl() as ydl:
                 info = _ydl_call(what, lambda: ydl.extract_info(
-                    f"scsearch{limit}:{query}", download=False)) or {}
+                    f"scsearch{count}:{query}", download=False)) or {}
             yield from self._entries(what, info, "")
 
     def _entries(self, what: str, info: dict, artist_url: str) -> Iterator[Release]:
@@ -1724,6 +1737,7 @@ class SoundCloudYTDLP(SoundCloudBase):
 
     def get_tracks(self, url: str, limit: int = 200) -> Iterator[Release]:
         what = _clean(f"tracks of {url.split('?')[0]}")
+        limit = _limit(limit)
         with _reading(what):
             with self._ydl({"playlistend": limit}) as ydl:
                 info = _ydl_call(what, lambda: ydl.extract_info(url, download=False)) or {}

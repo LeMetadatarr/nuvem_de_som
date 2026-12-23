@@ -44,8 +44,12 @@ each page that gives their count and names, and gives the other items. It raises
 `UnreadableReply`, after the last item, when it could read none of the items.
 `get_tracks` of a user, followers, following and reposts raise it after the
 second page with such items when nothing has been read, and when the address of
-the next page repeats or is not an address. A `limit` that is not a number stays
-a `TypeError`. A call for one item raises
+the next page is not an address. When that address repeats, the list ends with a
+warning if items were read, and raises `UnreadableReply` if none were.
+
+`limit=None` is no limit; a search reads one page. A text of a whole number is
+read as that number. Any other value that is not a whole number raises
+`TypeError`, and no other backend is tried. A call for one item raises
 `UnreadableReply`. An unknown date or duration does not make an item
 unreadable: `release_date` or `work.runtime` is `None`. A set without a list of
 tracks and a reply without `kind` raise `UnreadableReply`. A set with an empty
@@ -107,7 +111,8 @@ followers, following and reposts ended early or empty.
 | `search_*`: nothing found | empty | empty |
 | search or list: one item that cannot be read | `TypeError`, `AttributeError` or `ValidationError`, and no items after it | the other items, with a warning |
 | search or list: no item can be read | the same errors | `UnreadableReply` after the last item, or after two such pages |
-| a list whose next page repeats or has no address | no end, or a request error | `UnreadableReply` |
+| a list whose next page repeats, after items | no end | the items, with a warning |
+| a list whose next page repeats with no item, or is not an address | no end, or a request error | `UnreadableReply` |
 | single item that cannot be read | the same errors, or `KeyError` | `UnreadableReply` |
 | track with an unknown duration or date | `TypeError` or `ValidationError` | the track, with `None` |
 | `get_tracks` of a set without a list of tracks | empty | `UnreadableReply` |
