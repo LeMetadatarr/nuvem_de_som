@@ -149,3 +149,64 @@ def test_two_bad_pages_after_items_end_the_list(caplog):
 def test_bad_pages_that_are_not_in_a_row_do_not_end_the_list():
     session = Pages([USER], [None], [USER], [None], [USER])
     assert len(list(nds.SoundCloudAPI(session=session).get_followers(PROFILE, limit=4))) == 4
+
+
+class BadAddress(Json):
+    """Refuses an address that requests cannot read, as a real session does."""
+
+    def get(self, url, **kwargs):
+        if not url.startswith("https://api-v2.soundcloud.com/") and "soundcloud.com/b" not in url:
+            requests.Request("GET", url).prepare()
+            raise requests.exceptions.InvalidSchema(f"no adapter for {url}")
+        return super().get(url, **kwargs)
+
+
+BAD_ADDRESSES = ["http://", "https://exa mple:x/", "httpx://a"]
+
+
+@pytest.mark.parametrize("address", BAD_ADDRESSES)
+def test_a_bad_next_page_address_of_a_reply_is_unavailable(address):
+    sc = nds.SoundCloudAPI(session=BadAddress(USER, page(TRACK) | {"next_href": address}))
+    found = sc.get_tracks(PROFILE, limit=50)
+    assert next(found).work.title == "T"
+    with pytest.raises(nds.Unavailable) as error:
+        next(found)
+    assert isinstance(error.value, requests.RequestException)
+
+
+def transcoded(*addresses):
+    return TRACK | {"media": {"transcodings": [
+        {"url": address, "quality": "sq", "format": {"protocol": "progressive"}} for address in addresses]}}
+
+
+@pytest.mark.parametrize("address", BAD_ADDRESSES)
+def test_a_bad_transcoding_address_does_not_stop_the_next_one(address):
+    good = "https://api-v2.soundcloud.com/media/2"
+    sc = nds.SoundCloudAPI(session=BadAddress(transcoded(address, good), {"url": "https://cdn.example/1"}))
+    assert sc.resolve_stream(ALBUM_URL) == "https://cdn.example/1"
+    sc = nds.SoundCloudAPI(session=BadAddress(transcoded(address)))
+    with pytest.raises(nds.Unavailable):
+        sc.resolve_stream(ALBUM_URL)
+
+
+@pytest.mark.parametrize("address", BAD_ADDRESSES)
+def test_a_bad_download_address_of_a_reply_is_unavailable(monkeypatch, tmp_path, address):
+    monkeypatch.setattr(nds.SoundCloudAPI, "resolve_stream", lambda self, *a, **k: nds.StreamURL(address))
+    sc = nds.SoundCloudAPI(session=BadAddress(TRACK))
+    with pytest.raises(nds.Unavailable):
+        sc.download_track(ALBUM_URL, str(tmp_path))
+
+
+def test_download_of_a_404_page_is_still_a_runtime_error(tmp_path):
+    sc = nds.SoundCloudAPI(session=Session(reply(404, "text/html")))
+    with pytest.raises(RuntimeError) as error:
+        sc.download_track(ALBUM_URL, str(tmp_path))
+    out = pickle.loads(pickle.dumps(error.value))
+    assert isinstance(out, nds.Unavailable) and isinstance(out, requests.HTTPError) and out.status == 404
+
+
+@pytest.mark.parametrize("status", [200, 302])
+def test_an_error_below_400_keeps_its_response(status):
+    out = raised(requests.TooManyRedirects("loop", response=reply(status)))
+    assert out.status is None and out.response.status_code == status
+    assert "Dummy123" not in out.response.url

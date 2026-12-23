@@ -48,9 +48,9 @@ a row with nothing readable: with a warning when items were read, and with
 next page is not an address. When that address repeats, the list ends with a
 warning if items were read, and raises `UnreadableReply` if none were.
 
-`limit=None` and `float("inf")` are no limit. A search reads one page even so:
-`SoundCloudAPI` asks for the page size of SoundCloud, `SoundCloudHTML` gives
-each result of its one page, and `SoundCloudYTDLP` asks for 10 results. A text
+`limit=None` and `float("inf")` are no limit. `SoundCloudAPI` still asks for one
+page of the size that SoundCloud gives, `SoundCloudHTML` gives each result of its
+one page, and `SoundCloudYTDLP` asks yt-dlp for all results. A text
 that is a number is read as that number. Another number (a fraction, a negative
 number, `nan`) does what it did before in each backend. A value that is no
 number raises `TypeError`, and no other backend is tried. A call for one item raises
@@ -92,8 +92,10 @@ A reply that the parser cannot read raises `UnreadableReply`, which is also the
 `TypeError`, `KeyError` or `RecursionError` that the parser met. It cannot also
 be an `AttributeError`.
 
-A malformed URL or header raises the error of `requests`, or of `curl_cffi`
-with that transport, because the argument is wrong.
+A malformed URL or header of the caller raises the error of `requests`, or of
+`curl_cffi` with that transport, because the argument is wrong. A malformed
+address that a reply gave (the next page, a transcoding, a download) is
+`Unavailable`, which is also that error.
 
 An error of the session that carries a reply with a status of 400 or more, for
 example from a `raise_for_status` hook, gives the class of that status, which is

@@ -289,7 +289,7 @@ def test_an_error_with_a_reply_below_400_is_no_answer(status):
     error = raised(lambda: nds.SoundCloudAPI(session=Session(CurlError("cut", response=reply)))
                    .search_tracks("x"))
     assert isinstance(error, nds.Unavailable)
-    assert (error.status, error.response) == (None, None)
+    assert (error.status, error.response.status_code) == (None, status)
 
 
 @pytest.mark.parametrize("value", ["²", "①"])

@@ -271,8 +271,9 @@ def _status_error(status: int, headers, what: str, response=None) -> SoundCloudE
 _CALLER_FAULTS = frozenset(("MissingSchema", "InvalidSchema", "InvalidURL", "InvalidHeader"))
 
 
-def _get(session, url: str, what: str, **kwargs):
-    """``session.get(url)``, with every failure as a :class:`SoundCloudError`."""
+def _get(session, url: str, what: str, *, from_reply: bool = False, **kwargs):
+    """``session.get(url)``, with every failure as a :class:`SoundCloudError`.
+    A wrong *url* is a fault of the caller, unless a reply gave it."""
     try:
         resp = session.get(url, **kwargs)
     except Exception as exc:  # requests, curl_cffi, a challenge
@@ -286,7 +287,7 @@ def _get(session, url: str, what: str, **kwargs):
         raise _status_error(resp.status_code, getattr(resp, "headers", None) or {}, what,
                             _reply_of(resp))
     # raised outside the except block: no __context__ with the URL
-    if any(kind.__name__ in _CALLER_FAULTS for kind in raised.__mro__):
+    if not from_reply and any(kind.__name__ in _CALLER_FAULTS for kind in raised.__mro__):
         raise raised(_clean(cause))  # a wrong argument, not an outage
     # a transport may raise for a status; one below 400 on an error is no answer
     status = getattr(answer, "status_code", None)
@@ -294,7 +295,9 @@ def _get(session, url: str, what: str, **kwargs):
         error = _status_error(status, getattr(answer, "headers", None) or {}, what,
                               _reply_of(answer))
     else:
-        error = Unavailable(f"{what}: no answer ({cause})")
+        error = Unavailable(f"{what}: no answer ({cause})",
+                            response=_reply_of(answer) if isinstance(status, int) else None)
+        error.status = None
     error = _with_base(error, raised)
     for name, value in kept.items():
         setattr(error, name, value)
@@ -900,7 +903,7 @@ class SoundCloudAPI(SoundCloudBase):
         self.session = session if session is not None else default_session()
         self.timeout = timeout
 
-    def _call(self, endpoint: str, **params) -> dict:
+    def _call(self, endpoint: str, *, from_reply: bool = False, **params) -> dict:
         """Call an API v2 endpoint; refresh client_id automatically on 401/403."""
         item = params.get("url") or params.get("q") or ""
         item = str(item).split("?")[0]
@@ -910,7 +913,7 @@ class SoundCloudAPI(SoundCloudBase):
             cid = _get_client_id(session=self.session, **limit)
             try:
                 resp = _get(
-                    self.session, endpoint, what,
+                    self.session, endpoint, what, from_reply=from_reply,
                     params={"client_id": cid, **params},
                     timeout=self.timeout or 10,
                     headers=_SC_HEADERS,
@@ -996,7 +999,8 @@ class SoundCloudAPI(SoundCloudBase):
                 break
             seen.add(endpoint)
             page = self._page(endpoint, may_lack=may_lack, limit=min(size, limit - collected),
-                              linked_partitioning=1)
+                              linked_partitioning=1,
+                              from_reply=len(seen) > 1)  # a next_href
             may_lack = False
             before = items.read
             for item in items.each(page["collection"], convert):
@@ -1197,7 +1201,7 @@ class SoundCloudAPI(SoundCloudBase):
                 failure = UnreadableReply(f"{what}: a transcoding has no address")
                 continue
             try:
-                reply = self._call(stream_url)
+                reply = self._call(stream_url, from_reply=True)
             except SoundCloudError as exc:  # another transcoding may work
                 failure = exc
                 continue
@@ -1396,6 +1400,10 @@ class SoundCloudAPI(SoundCloudBase):
             raise _NoStream(str(exc), exc.response) from exc.__cause__
         except UnreadableReply as exc:
             raise _with_base(exc, RuntimeError) from exc.__cause__
+        except Unavailable as exc:
+            if exc.status != 404:  # a 404 page of the API
+                raise
+            raise _with_base(exc, RuntimeError) from exc.__cause__
         what = _clean(f"download of {track_url.split('?')[0]}")
 
         # Fetch metadata for a proper filename
@@ -1436,8 +1444,8 @@ class SoundCloudAPI(SoundCloudBase):
         part = dest.with_name(dest.name + ".part")
         failure = None
         try:
-            with _get(requests, stream_url, what, stream=True, timeout=self.timeout or 60,
-                      headers=_SC_HEADERS) as r:
+            with _get(requests, stream_url, what, from_reply=True, stream=True,
+                      timeout=self.timeout or 60, headers=_SC_HEADERS) as r:
                 size = 0
                 with open(part, "wb") as f:
                     for chunk in r.iter_content(chunk_size=65536):
@@ -1838,7 +1846,7 @@ class SoundCloudYTDLP(SoundCloudBase):
     def search_tracks(self, query: str, limit: int = 10) -> Iterator[Release]:
         what = _clean(f"SoundCloud search {query}")
         limit = _limit(limit)
-        count = 10 if limit is None else limit  # one page, as the other backends
+        count = "all" if limit is None else limit
         with _reading(what):
             with self._ydl() as ydl:
                 info = _ydl_call(what, lambda: ydl.extract_info(
