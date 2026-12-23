@@ -63,8 +63,9 @@ def test_a_private_link_gets_the_live_page_and_one_warning(old, caplog):
     for _ in range(2):
         assert nds._get(session, PRIVATE, "page").content == b"live"
     assert old.live == [(PRIVATE, "yes", "1")] * 2 and old.archive == []
-    warnings = ours(caplog)
-    assert len(warnings) == 1 and "unblock_requests>=1.3.0a1" in warnings[0]
+    start, link = ours(caplog)  # one for the session, one for the first private link
+    assert "has no option masked_names, masked_patterns;" in start
+    assert "private" in link and "unblock_requests>=1.3.0a1" in link
     assert "DummyTok3n" not in caplog.text
 
 
