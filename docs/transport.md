@@ -20,18 +20,20 @@ Give any object with a `get` method as `session=` to `SoundCloudAPI`, `SoundClou
 The session of row 2 asks the [Wayback Machine](https://web.archive.org) when a `GET` gets no answer or a block page. `NUVEM_WAYBACK_FALLBACK=0` turns this off.
 
 - The address goes to web.archive.org. For an API call it holds the `client_id`, which is the public id of the web player, and the address of the track or profile.
-- A warning of `unblock_requests` in the log shows that address.
+- A warning of `unblock_requests` in the log shows the address. It hides the `url` of an API call, and each part of a path that starts with `s-`. The debug lines of `urllib3` show addresses when a program turns them on.
 - The reply can be an old copy.
 
 In the default mode, the address of a private link gets no archive copy, and the log and the error texts do not show its token. Such an address holds `secret_token=`, or a part `s-...` after the track or the set, also inside its query. When the live request fails, the call raises `Unavailable`. This applies to the session of row 2 and to a `CloudflareSession` that you give. A release of `unblock_requests` before 0.4.4a1 cannot mark a link as private: the client then turns the archive off for that link, and one warning names the release to install.
 
 When `unblock_requests` is installed and its session cannot start, a warning says why, and a plain `requests` session is used.
 
+A release of `unblock_requests` before 1.3.0a1 does not have the two masks. The session then starts without them, its own log lines can show the `url` of an API call or an `s-` part, and one warning names the release to install.
+
 A short link, `on.soundcloud.com/...`, does not show where it leads. The client cannot tell whether it is private, so it can go to the Wayback Machine.
 
 Two settings send the address of a private link to the Wayback Machine, with a warning in the log:
 
-- `NUVEM_WAYBACK_FALLBACK=private`: after a failed live request, as for each other address.
+- `NUVEM_WAYBACK_FALLBACK=private`: after a failed live request, as for each other address. When the archive answers, the warning of `unblock_requests` hides the token, in the `url` of an API call and in a track or set address.
 - `NUVEM_TRANSPORT=wayback`: the mode reads copies only.
 
 `unblock_requests` itself refuses an address whose own query has `secret_token`, with each of the two settings.

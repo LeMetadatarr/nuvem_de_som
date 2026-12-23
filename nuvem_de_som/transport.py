@@ -42,7 +42,11 @@ ENV_VAR = "NUVEM_TRANSPORT"
 CURL_CFFI = "curl_cffi"
 
 #: The release to install when the one here lacks an argument.
-UNBLOCK = "unblock_requests>=0.4.5a1"
+UNBLOCK = "unblock_requests>=1.3.0a1"
+
+#: A part of a path that can be the token of a private link. It only masks logs
+#: and errors, so a track that is really called "s-something" loses nothing else.
+_PATH_TOKEN = r"(?i)/s-[\w-]+"
 
 
 def _unblock_version() -> str:
@@ -96,6 +100,9 @@ def _unblock_session():
     chosen = os.environ.get("NUVEM_WAYBACK_FALLBACK", "").strip().lower()
     options = {
         "env_prefix": "NUVEM",
+        # "url" is the address of a resolve call: masked in logs, also a private one
+        "masked_names": ("url",),
+        "masked_patterns": (_PATH_TOKEN,),
         "wayback_fallback": True if chosen in ("", "private") else None,
     }
     try:

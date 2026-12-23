@@ -63,8 +63,9 @@ def test_a_private_link_gets_the_live_page_and_one_warning(old, caplog):
     for _ in range(2):
         assert nds._get(session, PRIVATE, "page").content == b"live"
     assert old.live == [(PRIVATE, "yes", "1")] * 2 and old.archive == []
-    warnings = ours(caplog)
-    assert len(warnings) == 1 and "unblock_requests>=0.4.5a1" in warnings[0]
+    start, link = ours(caplog)  # one for the session, one for the first private link
+    assert "has no option masked_names, masked_patterns;" in start
+    assert "private" in link and "unblock_requests>=1.3.0a1" in link
     assert "DummyTok3n" not in caplog.text
 
 
@@ -156,3 +157,30 @@ def test_an_option_that_the_release_does_not_have_is_left_out(monkeypatch, caplo
     assert type(session) is Session and session.env_prefix == "NUVEM"
     warnings = ours(caplog)
     assert len(warnings) == 1 and "wayback_fallback" in warnings[0]
+
+
+@pytest.mark.parametrize("known, missing", [
+    ((), "masked_names, masked_patterns"),
+    (("masked_names",), "masked_patterns"),
+], ids=["without-both", "without-patterns"])
+def test_a_release_without_the_masks_starts_without_them(monkeypatch, caplog, known, missing):
+    monkeypatch.delenv("NUVEM_TRANSPORT", raising=False)
+    monkeypatch.delenv("NUVEM_WAYBACK_FALLBACK", raising=False)
+    given = {}
+
+    class Before(requests.Session):
+        def __init__(self, *, env_prefix="X", wayback_fallback=None):
+            super().__init__()
+
+    class WithNames(Before):
+        def __init__(self, *, env_prefix="X", wayback_fallback=None, masked_names=()):
+            super().__init__()
+            given["masked_names"] = masked_names
+
+    cls = WithNames if known else Before
+    monkeypatch.setattr(unblock_requests, "CloudflareSession", cls)
+    assert type(transport.default_session()) is cls
+    assert given == ({"masked_names": ("url",)} if known else {})
+    warnings = ours(caplog)
+    assert len(warnings) == 1
+    assert f"has no option {missing};" in warnings[0] and "unblock_requests>=1.3.0a1" in warnings[0]
