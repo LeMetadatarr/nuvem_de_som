@@ -410,12 +410,6 @@ class TestMain:
                 with pytest.raises(SystemExit):
                     main()
 
-    def test_main_without_click(self):
-        with patch.object(cli_module, "click", None):
-            with pytest.raises(SystemExit) as exc:
-                main()
-            assert exc.value.code == 1
-
 
 class TestBackendSelection:
     def test_each_backend_choice(self):

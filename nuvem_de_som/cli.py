@@ -23,8 +23,8 @@ from typing import List, Optional
 
 try:
     import click
-except ImportError:
-    click = None  # type: ignore[assignment]
+except ImportError as error:
+    raise ImportError('nds requires click: pip install "nuvem_de_som[cli]"') from error
 
 from nuvem_de_som import (
     SoundCloud, SoundCloudAPI, SoundCloudError, SoundCloudHTML, SoundCloudYTDLP,
@@ -348,9 +348,6 @@ def download(ctx: click.Context, url: str, output_dir: str, playlist: bool) -> N
 
 
 def main() -> None:
-    if click is None:
-        print("nds requires click: pip install \"nuvem_de_som[cli]\"", file=sys.stderr)
-        sys.exit(1)
     cli(obj={})
 
 
