@@ -39,9 +39,13 @@ A search returns an empty list when nothing matches. `get_tracks`,
 `get_followers`, `get_following` and `get_reposts` raise `NotFound` when the
 URL does not exist.
 
-A search or a list leaves out an item that it cannot read, with a warning that
-names the item, and gives the other items. It raises `UnreadableReply`, after
-the last item, when it could read none of the items. A call for one item raises
+A search or a list leaves out the items that it cannot read, with a warning for
+each page that gives their count and names, and gives the other items. It raises
+`UnreadableReply`, after the last item, when it could read none of the items.
+`get_tracks` of a user, followers, following and reposts raise it after the
+second page with such items when nothing has been read, and when the address of
+the next page repeats or is not an address. A `limit` that is not a number stays
+a `TypeError`. A call for one item raises
 `UnreadableReply`. An unknown date or duration does not make an item
 unreadable: `release_date` or `work.runtime` is `None`. A set without a list of
 tracks and a reply without `kind` raise `UnreadableReply`. A set with an empty
@@ -102,7 +106,8 @@ followers, following and reposts ended early or empty.
 | API call: the reply is `null` or a list | `AttributeError`, or empty | `UnreadableReply` |
 | `search_*`: nothing found | empty | empty |
 | search or list: one item that cannot be read | `TypeError`, `AttributeError` or `ValidationError`, and no items after it | the other items, with a warning |
-| search or list: no item can be read | the same errors | `UnreadableReply` after the last item |
+| search or list: no item can be read | the same errors | `UnreadableReply` after the last item, or after two such pages |
+| a list whose next page repeats or has no address | no end, or a request error | `UnreadableReply` |
 | single item that cannot be read | the same errors, or `KeyError` | `UnreadableReply` |
 | track with an unknown duration or date | `TypeError` or `ValidationError` | the track, with `None` |
 | `get_tracks` of a set without a list of tracks | empty | `UnreadableReply` |

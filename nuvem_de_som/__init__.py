@@ -61,9 +61,11 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import logging
+import math
 import re
 import sys
 import threading
+import traceback
 import urllib.parse
 from abc import ABC, abstractmethod
 from datetime import date
@@ -254,7 +256,25 @@ def _get(session, url: str, what: str, **kwargs):
 
 
 # what the parsing of a reply with an unknown layout can raise
-_BAD_REPLY = (AttributeError, IndexError, KeyError, TypeError, ValueError)
+_BAD_REPLY = (AttributeError, IndexError, KeyError, OverflowError, RecursionError,
+              TypeError, ValueError)
+
+
+class _WrongArgument(TypeError):
+    """The caller's mistake: no bad reply, and no reason to try another backend."""
+
+
+def _check_limit(limit) -> None:
+    try:
+        0 < limit
+    except TypeError:
+        raise _WrongArgument(f"limit must be a number, not {type(limit).__name__}") from None
+
+
+def _debug(what: str, exc: Exception) -> None:
+    """The traceback of *exc*, without its values: a value can hold a token."""
+    log.debug("%s: %s\n%s", what, _clean(type(exc).__name__),
+              "".join(traceback.format_tb(exc.__traceback__)))
 
 
 @contextlib.contextmanager
@@ -263,7 +283,10 @@ def _reading(what: str):
     :class:`UnreadableReply`."""
     try:
         yield
+    except _WrongArgument:
+        raise
     except _BAD_REPLY as exc:
+        _debug(what, exc)
         raise UnreadableReply(f"{what}: the reply cannot be read") from _cause(exc)
 
 
@@ -271,8 +294,9 @@ def _name(entry, number: int) -> str:
     if isinstance(entry, dict):
         inner = entry.get("track") if isinstance(entry.get("track"), dict) else entry
         for key in ("permalink_url", "url", "id", "title"):
-            if inner.get(key):
-                return _clean(str(inner[key]).split("?")[0])[:100]
+            value = inner.get(key)
+            if value and isinstance(value, (str, int)) and not isinstance(value, bool):
+                return _clean(str(value).split("?")[0])[:100]
     return f"#{number + 1}"
 
 
@@ -281,12 +305,21 @@ class _Items:
     :meth:`end` raises when none could be read."""
 
     def __init__(self, what: str):
-        self.what, self.read, self.error = what, 0, None
+        self.what, self.read, self.error, self.left_out = what, 0, None, []
 
     def bad(self, entry, number: int, exc: Exception) -> None:
         self.error = _cause(exc)
-        log.warning("%s: item %s cannot be read and is left out (%s)",
-                    self.what, _name(entry, number), type(exc).__name__)
+        self.left_out.append(f"{_name(entry, number)} ({type(exc).__name__})")
+        _debug(self.what, exc)
+
+    def report(self) -> int:
+        """One warning for the items left out since the last one; their count."""
+        count = len(self.left_out)
+        if count:
+            log.warning("%s: %d items cannot be read and are left out: %s",
+                        self.what, count, ", ".join(self.left_out[:5]))
+            self.left_out = []
+        return count
 
     def each(self, entries, convert):
         """``convert`` of each entry; ``None`` is an entry to pass over."""
@@ -301,12 +334,18 @@ class _Items:
                 yield item
 
     def end(self) -> None:
+        self.report()
         if self.error is not None and not self.read:
             raise UnreadableReply(f"{self.what}: no item can be read") from self.error
 
 
 def _seconds(value) -> int | float | None:
-    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    try:
+        return value if math.isfinite(value) else None
+    except OverflowError:  # a whole number too large for a float
+        return None
 
 
 def _release_date(value) -> str | None:
@@ -794,7 +833,7 @@ class SoundCloudAPI(SoundCloudBase):
                 _invalidate_client_id()
         try:
             data = resp.json()
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             cause = _cause(exc)
         else:
             # /tracks?ids= is the one endpoint that answers with a list
@@ -843,8 +882,12 @@ class SoundCloudAPI(SoundCloudBase):
               may_lack: bool = False) -> Iterator:
         """The items of the pages of *endpoint*, at most *limit*. With
         *may_lack*, the first page may lack its list."""
-        items, collected = _Items(what), 0
+        _check_limit(limit)
+        items, collected, bad_pages, seen = _Items(what), 0, 0, set()
         while endpoint and collected < limit:
+            if endpoint in seen:
+                raise UnreadableReply(f"{what}: the pages repeat")
+            seen.add(endpoint)
             page = self._page(endpoint, may_lack=may_lack, limit=min(size, limit - collected),
                               linked_partitioning=1)
             may_lack = False
@@ -852,8 +895,14 @@ class SoundCloudAPI(SoundCloudBase):
                 yield item
                 collected += 1
                 if collected >= limit:
+                    items.report()
                     return
+            bad_pages += bool(items.report())
+            if bad_pages >= 2 and not items.read:
+                break
             endpoint = page.get("next_href")
+            if endpoint and not str(endpoint).startswith("http"):
+                raise UnreadableReply(f"{what}: the address of the next page cannot be read")
         items.end()
 
     @staticmethod
@@ -888,7 +937,7 @@ class SoundCloudAPI(SoundCloudBase):
         }
 
     def _search(self, kind: str, query: str, limit: int, convert) -> Iterator:
-        what = _clean(f"SoundCloud search {kind} {query.split('?')[0]}")
+        what = _clean(f"SoundCloud search {kind} {str(query).split('?')[0]}")
         with _reading(what):
             data = self._page(f"https://api-v2.soundcloud.com/search/{kind}",
                               q=query, limit=limit)
@@ -957,6 +1006,8 @@ class SoundCloudAPI(SoundCloudBase):
         tracks = resource.get("tracks")
         if not isinstance(tracks, list):
             raise UnreadableReply(f"{what}: the set has no list of tracks")
+        if limit is not None:
+            _check_limit(limit)
         tracks = tracks[:limit]
         items = _Items(what)
         # a long set names its later tracks by id only
@@ -1386,10 +1437,12 @@ class SoundCloudHTML(SoundCloudBase):
         return h * 3600 + mins * 60 + s
 
     def _results(self, kind: str, query: str, limit: int, convert) -> Iterator:
-        what = _clean(f"SoundCloud page search {kind} {query.split('?')[0]}")
+        what = _clean(f"SoundCloud page search {kind} {str(query).split('?')[0]}")
+        if limit is not None:
+            _check_limit(limit)
         with _reading(what):
             soup = self._get_soup(
-                f"https://soundcloud.com/search/{kind}?q=" + urllib.parse.quote(query))
+                f"https://soundcloud.com/search/{kind}?q=" + urllib.parse.quote(str(query)))
 
             def linked(h2):
                 a = h2.find("a")
@@ -1453,12 +1506,14 @@ class SoundCloudHTML(SoundCloudBase):
         with _reading(what):
             soup = self._get_soup(url)
             items, collected = _Items(what), 0
+            _check_limit(limit)
             if limit <= 0:
                 return
             for release in items.each(soup.find_all("article", itemprop="track"), listed):
                 yield release
                 collected += 1
                 if collected >= limit:
+                    items.report()
                     return
             items.end()
 
@@ -1632,7 +1687,7 @@ class SoundCloudYTDLP(SoundCloudBase):
         raw_id = entry.get("id")
         try:
             track_id = int(raw_id) if raw_id is not None else None
-        except (TypeError, ValueError):
+        except (OverflowError, TypeError, ValueError):
             track_id = None
         return {
             "title": entry.get("title") or "",
@@ -1745,7 +1800,7 @@ class SoundCloudYTDLP(SoundCloudBase):
         track_id = info.get("id")
         try:
             track_id = int(track_id) if track_id is not None else None
-        except (TypeError, ValueError):
+        except (OverflowError, TypeError, ValueError):
             pass
         return _track_dict_to_release({
             "title": info.get("title") or "",
@@ -1873,6 +1928,8 @@ class SoundCloud(SoundCloudBase):
         for b in self._chain:
             try:
                 results = list(getattr(b, method)(*args, **kwargs))
+            except _WrongArgument:
+                raise
             except Exception as exc:
                 log.debug("%s.%s failed, trying next backend: %s",
                           type(b).__name__, method, exc)
