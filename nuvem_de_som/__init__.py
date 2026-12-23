@@ -238,7 +238,7 @@ def _reply_of(resp) -> requests.Response:
     """The status and headers of *resp*, without the secrets of its address."""
     clean = requests.Response()
     clean.status_code = resp.status_code
-    clean.headers.update(resp.headers or {})
+    clean.headers.update(getattr(resp, "headers", None) or {})
     clean.url = _clean(getattr(resp, "url", None) or "")
     clean._content = b""
     return clean
@@ -267,6 +267,10 @@ def _status_error(status: int, headers, what: str, response=None) -> SoundCloudE
     return _HTTPUnreadable(message, response)
 
 
+# names that requests and curl_cffi give a wrong URL or header
+_CALLER_FAULTS = frozenset(("MissingSchema", "InvalidSchema", "InvalidURL", "InvalidHeader"))
+
+
 def _get(session, url: str, what: str, **kwargs):
     """``session.get(url)``, with every failure as a :class:`SoundCloudError`."""
     try:
@@ -275,13 +279,23 @@ def _get(session, url: str, what: str, **kwargs):
         cause, raised = _cause(exc), type(exc)
         kept = {name: getattr(exc, name) for name in ("errno", "code")
                 if getattr(exc, name, None) is not None}
+        answer = getattr(exc, "response", None)
     else:
         if resp.status_code < 400:
             return resp
-        raise _status_error(resp.status_code, resp.headers or {}, what, _reply_of(resp))
-    if issubclass(raised, requests.RequestException) and issubclass(raised, ValueError):
-        raise raised(_clean(cause))  # a malformed URL: a wrong argument, not an outage
-    error = _with_base(Unavailable(f"{what}: no answer ({cause})"), raised)
+        raise _status_error(resp.status_code, getattr(resp, "headers", None) or {}, what,
+                            _reply_of(resp))
+    # raised outside the except block: no __context__ with the URL
+    if any(kind.__name__ in _CALLER_FAULTS for kind in raised.__mro__):
+        raise raised(_clean(cause))  # a wrong argument, not an outage
+    # a transport may raise for a status; one below 400 on an error is no answer
+    status = getattr(answer, "status_code", None)
+    if isinstance(status, int) and status >= 400:
+        error = _status_error(status, getattr(answer, "headers", None) or {}, what,
+                              _reply_of(answer))
+    else:
+        error = Unavailable(f"{what}: no answer ({cause})")
+    error = _with_base(error, raised)
     for name, value in kept.items():
         setattr(error, name, value)
     raise error from cause
@@ -343,8 +357,17 @@ def _reading(what: str):
     except (SoundCloudError, _WrongArgument, _OddLimit, requests.RequestException):
         raise
     except _BAD_REPLY as exc:
+        if any(kind.__name__ in _CALLER_FAULTS for kind in type(exc).__mro__):
+            raise
         _debug(what, exc)
-        raise UnreadableReply(f"{what}: the reply cannot be read") from _cause(exc)
+        raise _unreadable(f"{what}: the reply cannot be read", exc) from _cause(exc)
+
+
+def _unreadable(message: str, exc: Exception) -> UnreadableReply:
+    """An :class:`UnreadableReply` that is also the builtin error of the parser,
+    where Python can join the two."""
+    error = UnreadableReply(message)
+    return _with_base(error, type(exc)) if type(exc).__module__ == "builtins" else error
 
 
 def _name(entry, number: int) -> str:
@@ -393,7 +416,7 @@ class _Items:
     def end(self) -> None:
         self.report()
         if self.error is not None and not self.read:
-            raise UnreadableReply(f"{self.what}: no item can be read") from self.error
+            raise _unreadable(f"{self.what}: no item can be read", self.error) from self.error
 
 
 def _seconds(value) -> int | float | None:
@@ -893,6 +916,12 @@ class SoundCloudAPI(SoundCloudBase):
                     headers=_SC_HEADERS,
                 )
                 break
+            except NotFound as exc:
+                # the API answers JSON: a 404 page does not say the item is gone
+                kind = str(exc.response.headers.get("Content-Type") or "").lower()
+                if "html" not in kind:
+                    raise
+                raise _HTTPUnavailable(str(exc), 404, response=exc.response) from exc.__cause__
             except (AccessDenied, Unavailable) as exc:
                 # a rejected id, or a challenge that a new id may pass
                 rejected = (isinstance(exc, AccessDenied)
@@ -905,14 +934,17 @@ class SoundCloudAPI(SoundCloudBase):
         try:
             data = resp.json()
         except (ValueError, RecursionError) as exc:
-            cause = _cause(exc)
+            cause, raised = _cause(exc), type(exc)
         else:
             # /tracks?ids= is the one endpoint that answers with a list
             wanted = list if urllib.parse.urlsplit(endpoint).path == "/tracks" else dict
             if isinstance(data, wanted):
                 return data
             raise UnreadableReply(f"{what}: the reply has an unknown layout")
-        raise _NotJSON(f"{what}: the reply is not JSON") from cause
+        error = _NotJSON(f"{what}: the reply is not JSON")
+        if raised is RecursionError:
+            error = _with_base(error, raised)
+        raise error from cause
 
     def _page(self, endpoint: str, *, may_lack: bool = False, **params) -> dict:
         """A reply that has a ``collection`` list, which can be empty.
@@ -966,14 +998,18 @@ class SoundCloudAPI(SoundCloudBase):
             page = self._page(endpoint, may_lack=may_lack, limit=min(size, limit - collected),
                               linked_partitioning=1)
             may_lack = False
+            before = items.read
             for item in items.each(page["collection"], convert):
                 yield item
                 collected += 1
                 if collected >= limit:
                     items.report()
                     return
-            bad_pages += bool(items.report())
-            if bad_pages >= 2 and not items.read:
+            # two pages in a row with nothing readable end the list
+            bad_pages = bad_pages + 1 if items.report() and items.read == before else 0
+            if bad_pages >= 2:
+                if items.read:
+                    log.warning("%s: two pages cannot be read, so the list ends here", what)
                 break
             endpoint = page.get("next_href")
             if endpoint and not str(endpoint).startswith("http"):

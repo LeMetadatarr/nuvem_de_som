@@ -42,9 +42,10 @@ URL does not exist.
 A search or a list leaves out the items that it cannot read, with a warning for
 each page that gives their count and names, and gives the other items. It raises
 `UnreadableReply`, after the last item, when it could read none of the items.
-`get_tracks` of a user, followers, following and reposts raise it after the
-second page with such items when nothing has been read, and when the address of
-the next page is not an address. When that address repeats, the list ends with a
+`get_tracks` of a user, followers, following and reposts stop after two pages in
+a row with nothing readable: with a warning when items were read, and with
+`UnreadableReply` when none were. They also raise it when the address of the
+next page is not an address. When that address repeats, the list ends with a
 warning if items were read, and raises `UnreadableReply` if none were.
 
 `limit=None` and `float("inf")` are no limit. A search reads one page even so:
@@ -87,9 +88,17 @@ that the `except` of an older program still catches it:
   `requests.exceptions.JSONDecodeError`.
 - A yt-dlp failure is also the error class of yt-dlp.
 
-A reply that raised `AttributeError`, `TypeError` or `KeyError` raises
-`UnreadableReply`, which is none of the three. A malformed URL raises the error
-of `requests` for it.
+A reply that the parser cannot read raises `UnreadableReply`, which is also the
+`TypeError`, `KeyError` or `RecursionError` that the parser met. It cannot also
+be an `AttributeError`.
+
+A malformed URL or header raises the error of `requests`, or of `curl_cffi`
+with that transport, because the argument is wrong.
+
+An error of the session that carries a reply with a status of 400 or more, for
+example from a `raise_for_status` hook, gives the class of that status, which is
+also the class that the session raised. Below 400 it is `Unavailable` with no
+`status`. A 404 with an HTML page from the API is `Unavailable`, not `NotFound`.
 
 Every class has `status`, the HTTP status or `None`. HTTP 408 is `Unavailable`.
 `retry_after` reads the number and the date form of `Retry-After`.
