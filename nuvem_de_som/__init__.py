@@ -713,9 +713,16 @@ class SoundCloudAPI(SoundCloudBase):
             raise UnreadableReply(f"{what}: the reply has an unknown layout")
         raise UnreadableReply(f"{what}: the reply is not JSON") from cause
 
-    def _page(self, endpoint: str, **params) -> dict:
-        """A reply that has a ``collection`` list, which can be empty."""
+    def _page(self, endpoint: str, *, may_lack: bool = False, **params) -> dict:
+        """A reply that has a ``collection`` list, which can be empty.
+
+        With *may_lack*, a missing or ``null`` list is empty too.
+        """
         data = self._call(endpoint, **params)
+        if may_lack and data.get("collection") is None:
+            log.warning("%s: the reply has no list, read as empty",
+                        _clean(urllib.parse.urlsplit(endpoint).path.strip("/")))
+            data["collection"] = []
         if not isinstance(data.get("collection"), list):
             what = _clean(urllib.parse.urlsplit(endpoint).path.strip("/"))
             raise UnreadableReply(f"{what}: the reply has no list of items")
@@ -956,7 +963,8 @@ class SoundCloudAPI(SoundCloudBase):
         next_href = f"https://api-v2.soundcloud.com/stream/users/{user_id}/reposts"
         collected = 0
         while next_href and collected < limit:
-            page = self._page(next_href, limit=min(50, limit - collected),
+            # SoundCloud's web client reads a missing list here as empty
+            page = self._page(next_href, may_lack=True, limit=min(50, limit - collected),
                               linked_partitioning=1)
             for item in page["collection"]:
                 if collected >= limit:

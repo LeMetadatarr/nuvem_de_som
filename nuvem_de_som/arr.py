@@ -25,6 +25,7 @@ the full track is served (no Go+ preview) and a progressive stream exists. The f
 uploader's original file. A set is all or nothing."""
 import contextlib
 import http.client
+import logging
 import os
 import re
 import socket
@@ -51,11 +52,14 @@ except ModuleNotFoundError as e:
 from nuvem_de_som import (
     SoundCloudAPI,
     _build_genres,
+    _clean,
     _map_license,
     _set_dict_to_release,
     _track_dict_to_release,
     restriction,
 )
+
+log = logging.getLogger(__name__)
 
 API_VERSION = 1
 SLUG = "soundcloud"
@@ -472,7 +476,8 @@ class SoundCloud(Indexer):
                         raise ValueError("not a profile address")
                     page = api._page(f"{API}/users/{user['id']}/tracks", limit=self.limit(), linked_partitioning=1)
                 except Exception as e:
-                    failed.append(f"{url}: {type(e).__name__}: {e}")
+                    failed.append(_clean(f"{url}: {type(e).__name__}: {e}"))
+                    log.warning("rss: left out %s", failed[-1])
                     continue
                 read += 1
                 for raw in page["collection"]:
