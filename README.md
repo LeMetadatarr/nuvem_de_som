@@ -24,7 +24,7 @@ for release in sc.search_tracks("nuclear chill", limit=5):
     print(release.work.title, release.uri)
 ```
 
-With the `stealth` extra, a failed request can go to the Wayback Machine with its full address. The address of a private link never goes there. Read [Transport](docs/transport.md).
+With the `stealth` extra, a failed request can go to the Wayback Machine with its full address. By default, the address of a private link does not go there. Read [Transport](docs/transport.md).
 
 You are responsible for the terms of SoundCloud.
 

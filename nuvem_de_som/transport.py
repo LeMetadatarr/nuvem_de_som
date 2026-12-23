@@ -14,7 +14,9 @@ Selection
    handling, an escalation ladder, and Wayback fallback). This is the
    default when the ``stealth`` extra is installed and no transport is
    forced via the environment. ``NUVEM_WAYBACK_FALLBACK=0`` turns the
-   fallback off. The address of a private link never goes to the archive.
+   fallback off. By default the address of a private link gets no archive
+   copy; ``NUVEM_WAYBACK_FALLBACK=private`` or ``NUVEM_TRANSPORT=wayback``
+   sends it there.
 3. Otherwise → plain ``requests.Session()``.
 
 Users can also pass any compatible session directly via the ``session=`` kwarg
@@ -28,7 +30,6 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 
 import requests
 
@@ -36,19 +37,6 @@ log = logging.getLogger(__name__)
 
 ENV_VAR = "NUVEM_TRANSPORT"
 CURL_CFFI = "curl_cffi"
-
-
-class _MaskClientId(logging.Filter):
-    """Masks ``client_id`` in the log lines of unblock_requests."""
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        if isinstance(record.args, tuple):
-            record.args = tuple(re.sub(r"(client_id=)[^&\s]+", r"\1***", a) if isinstance(a, str) else a
-                                for a in record.args)
-        return True
-
-
-logging.getLogger("unblock_requests").addFilter(_MaskClientId())
 
 
 def default_session():
@@ -64,8 +52,9 @@ def default_session():
         try:
             from unblock_requests import CloudflareSession  # noqa: PLC0415
             # NUVEM_WAYBACK_FALLBACK decides when it is set
-            chosen = os.environ.get("NUVEM_WAYBACK_FALLBACK", "").strip()
-            return CloudflareSession(env_prefix="NUVEM", wayback_fallback=None if chosen else True)
+            chosen = os.environ.get("NUVEM_WAYBACK_FALLBACK", "").strip().lower()
+            return CloudflareSession(env_prefix="NUVEM",
+                                     wayback_fallback=True if chosen in ("", "private") else None)
         except Exception:
             pass
     if os.environ.get(ENV_VAR) == CURL_CFFI:

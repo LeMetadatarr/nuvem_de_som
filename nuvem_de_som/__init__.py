@@ -61,6 +61,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import logging
+import os
 import math
 import numbers
 import re
@@ -214,8 +215,8 @@ _SC_HEADERS = {
 
 # what a message or a cause must not hold: a URL query, the client_id, and the
 # token in the address of a private track
-_SECRETS = re.compile(r"\?[^\s'\"<>)]*|client_id[=:][^\s&'\"<>)]*|(?:/|%2[Ff])s-[A-Za-z0-9]+")
-
+_SECRETS = re.compile(r"\?[^\s'\"<>)]*|client_id[=:][^\s&'\"<>)]*|secret_token(?:=|%(?:25)*3d)[^\s&'\"<>)]*"
+                      r"|(?:/|%(?:25)*2f)s(?:-|%(?:25)*2d)[\w%-]+", re.IGNORECASE)
 
 def _clean(text: object) -> str:
     return _SECRETS.sub("", str(text))
@@ -273,13 +274,25 @@ def _status_error(status: int, headers, what: str, response=None) -> SoundCloudE
 _CALLER_FAULTS = frozenset(("MissingSchema", "InvalidSchema", "InvalidURL", "InvalidHeader"))
 
 
-# a private link: a secret_token, or an s- part after the user and the item
-_PRIVATE = re.compile(r"secret_token=|^[^?#]*//[^/?#]+/[^/?#]+/(?:sets/)?(?!sets/)[^/?#]+/s-[A-Za-z0-9]+(?=[/?#]|$)")
+def _has_token(address: str) -> bool:
+    """Whether a part ``s-...`` comes after the user and the track or set."""
+    path = re.sub(r"^[a-z][a-z0-9+.-]*:(?=/)", "", address.strip(), flags=re.IGNORECASE)
+    parts = [part for part in path.split("/") if part]
+    if parts and "." in parts[0]:
+        del parts[0]  # the host: a permalink has no dot
+    first = 3 if parts[1:2] == ["sets"] else 2
+    return any(len(part) > 2 and part[:2].lower() == "s-" for part in parts[first:])
 
 
 def _is_private(url: str, params: dict | None) -> bool:
-    return any(_PRIVATE.search(urllib.parse.unquote(str(value)))
-               for value in (url, *(params or {}).values()))
+    """Whether the address, or an address inside its query, is of a private link."""
+    for value in (url, *(params or {}).values()):
+        text = str(value)
+        while (plain := urllib.parse.unquote(text)) != text:
+            text = plain
+        if "secret_token=" in text.lower() or any(map(_has_token, re.split(r"[?#&=;]", text))):
+            return True
+    return False
 
 
 def _takes_private(session) -> bool:
@@ -291,11 +304,23 @@ def _takes_private(session) -> bool:
     return isinstance(session, CloudflareSession)
 
 
+def _user_chose_archive(session) -> bool:
+    """Whether the user asked for the archive for private links too."""
+    if os.environ.get("NUVEM_WAYBACK_FALLBACK", "").strip().lower() == "private":
+        return True
+    mode = session.cf_mode or os.environ.get(f"{session.env_prefix}_TRANSPORT", "")
+    return mode.lower() == "wayback"
+
+
 def _get(session, url: str, what: str, *, from_reply: bool = False, **kwargs):
     """``session.get(url)``, with every failure as a :class:`SoundCloudError`.
     A wrong *url* is a fault of the caller, unless a reply gave it."""
     if _is_private(url, kwargs.get("params")) and _takes_private(session):
-        kwargs["private"] = True  # never to the web archive, and masked in texts
+        if _user_chose_archive(session):
+            log.warning("%s: the address of a private link can go to the Wayback Machine, "
+                        "as you chose", _clean(what))
+        else:
+            kwargs["private"] = True  # never to the web archive, and masked in texts
     try:
         resp = session.get(url, **kwargs)
     except Exception as exc:  # requests, curl_cffi, a challenge
