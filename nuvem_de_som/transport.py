@@ -53,7 +53,8 @@ def default_session():
             from unblock_requests import CloudflareSession  # noqa: PLC0415
             # NUVEM_WAYBACK_FALLBACK decides when it is set
             chosen = os.environ.get("NUVEM_WAYBACK_FALLBACK", "").strip().lower()
-            return CloudflareSession(env_prefix="NUVEM",
+            # "url" is the address of a resolve call: masked in logs, also a private one
+            return CloudflareSession(env_prefix="NUVEM", masked_names=("url",),
                                      wayback_fallback=True if chosen in ("", "private") else None)
         except Exception:
             pass

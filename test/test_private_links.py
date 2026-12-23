@@ -163,3 +163,28 @@ def test_a_session_that_does_not_read_the_variable_stays_private(archive, monkey
     with pytest.raises(nds.Unavailable):
         list(nds.SoundCloudHTML(session=session).get_tracks(PRIVATE[0]))
     assert archive == []
+
+
+def answered(self, url, proxies=None):
+    response = requests.Response()
+    response.status_code, response._content = 200, b"<html></html>"
+    return response
+
+
+@pytest.mark.parametrize("url", [
+    f"{SC}/u/t/{TOKEN}",
+    f"https://api.soundcloud.com/tracks/1?secret_token={TOKEN}",
+], ids=["s-part", "secret_token"])
+def test_the_log_of_an_archived_answer_hides_the_url_of_an_api_call(archive, caplog, monkeypatch, url):
+    monkeypatch.setenv("NUVEM_WAYBACK_FALLBACK", "private")
+    monkeypatch.setattr(CloudflareSession, "_via_wayback", answered)
+    nds._get(default_session(), "https://api-v2.soundcloud.com/resolve", "address", params={"url": url})
+    assert "an archived page answers" in caplog.text and "DummyTok3n" not in caplog.text
+
+
+@pytest.mark.xfail(strict=True, reason="https://github.com/LeMetadatarr/unblock_requests/issues/76")
+def test_the_log_of_an_archived_answer_hides_the_token_of_a_direct_address(archive, caplog, monkeypatch):
+    monkeypatch.setenv("NUVEM_WAYBACK_FALLBACK", "private")
+    monkeypatch.setattr(CloudflareSession, "_via_wayback", answered)
+    nds._get(default_session(), PRIVATE[0], "address")
+    assert "DummyTok3n" not in caplog.text
