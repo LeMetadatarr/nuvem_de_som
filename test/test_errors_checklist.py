@@ -100,7 +100,7 @@ def test_a_404_page_from_the_api_is_no_answer_of_the_service():
 
 
 def test_a_reply_nested_too_deep_is_also_a_recursion_error():
-    out = raised(reply(200, body=b"[" * 100_000))
+    out = raised(reply(200, body=b"[" * 5_000_000))
     assert isinstance(out, nds.UnreadableReply) and isinstance(out, RecursionError)
 
 
