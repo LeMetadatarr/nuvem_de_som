@@ -86,8 +86,10 @@ for entity in sc.crawl(
 ```
 
 A seed can be a SoundCloud profile URL or a keyword query string. A keyword
-seed resolves to the top `search_people` result. If resolution fails, the
-seed is skipped. For each artist in the frontier, `crawl` fetches and
+seed resolves to the top `search_people` result. A seed with
+no result is skipped. A profile that cannot be read is not added to `seen`; it
+is logged, and `crawl` raises `RuntimeError` after the last
+profile. For each artist in the frontier, `crawl` fetches and
 enqueues up to `social_depth` followers and followings.
 
 Parameters:

@@ -32,7 +32,7 @@ automatically on a 401 or 403 response.
 - `crawl(seeds, *, social_depth=50, max_artists=0, seen=None)`: BFS artist discovery over followers and followings → `Iterator[Entity]`, seeds can be profile URLs or keyword queries
 - `download_track(track_url, output_dir=".", verbose=False)`: progressive stream over requests, returns a `Path`
 - `download_tracks(track_urls, output_dir=".", verbose=False)`: returns `list[Path]`
-- `download_playlist(playlist_url, output_dir=".", verbose=False)`: saves into `output_dir/<artist>/`
+- `download_playlist(playlist_url, output_dir=".", verbose=False)`: saves into `output_dir/<artist>/`; takes all tracks, and logs a warning for those that SoundCloud gives no data for
 
 Inject a custom session:
 
