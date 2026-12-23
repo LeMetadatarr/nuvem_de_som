@@ -446,10 +446,11 @@ class TestApiResolveStream:
         with patch.object(sc, "_call", side_effect=fake_call):
             assert sc.resolve_stream("https://x") == "u"
 
-    def test_exception_returns_none(self):
+    def test_exception_raises(self):
         sc = SoundCloudAPI()
         with patch.object(sc, "_call", side_effect=RuntimeError("boom")):
-            assert sc.resolve_stream("https://x") is None
+            with pytest.raises(RuntimeError):
+                sc.resolve_stream("https://x")
 
     def test_prefers_hq_over_sq_within_same_protocol(self):
         """Regression: resolve_stream must pick the same best-quality
@@ -491,7 +492,8 @@ class TestApiResolveUserTrack:
     def test_resolve_user_exception(self):
         sc = SoundCloudAPI()
         with patch.object(sc, "_call", side_effect=RuntimeError):
-            assert sc.resolve_user("https://x") is None
+            with pytest.raises(RuntimeError):
+                sc.resolve_user("https://x")
 
     def test_resolve_track_non_track(self):
         sc = SoundCloudAPI()
@@ -501,7 +503,8 @@ class TestApiResolveUserTrack:
     def test_resolve_track_exception(self):
         sc = SoundCloudAPI()
         with patch.object(sc, "_call", side_effect=RuntimeError):
-            assert sc.resolve_track("https://x") is None
+            with pytest.raises(RuntimeError):
+                sc.resolve_track("https://x")
 
 
 # ---------------------------------------------------------------------------
@@ -731,7 +734,8 @@ class TestHtmlParsers:
     def test_resolve_user_exception(self):
         sc = SoundCloudHTML()
         with patch.object(sc, "_get_soup", side_effect=RuntimeError):
-            assert sc.resolve_user("https://soundcloud.com/u") is None
+            with pytest.raises(RuntimeError):
+                sc.resolve_user("https://soundcloud.com/u")
 
     def test_resolve_track_no_meta(self):
         sc = SoundCloudHTML()
@@ -741,7 +745,8 @@ class TestHtmlParsers:
     def test_resolve_track_exception(self):
         sc = SoundCloudHTML()
         with patch.object(sc, "get_track_meta", side_effect=RuntimeError):
-            assert sc.resolve_track("https://x") is None
+            with pytest.raises(RuntimeError):
+                sc.resolve_track("https://x")
 
     def test_resolve_track_happy(self):
         sc = SoundCloudHTML()
@@ -899,12 +904,13 @@ class TestYtdlp:
         with patch("nuvem_de_som._ydl_import", return_value=ydl_module):
             assert sc.resolve_stream("https://x") == "fallback"
 
-    def test_resolve_stream_exception_returns_none(self):
+    def test_resolve_stream_exception_raises(self):
         sc = SoundCloudYTDLP()
         ydl_module = MagicMock()
         ydl_module.YoutubeDL.side_effect = RuntimeError
         with patch("nuvem_de_som._ydl_import", return_value=ydl_module):
-            assert sc.resolve_stream("https://x") is None
+            with pytest.raises(RuntimeError):
+                sc.resolve_stream("https://x")
 
     def test_resolve_stream_propagates_import_error(self):
         sc = SoundCloudYTDLP()
@@ -929,12 +935,13 @@ class TestYtdlp:
         with patch("nuvem_de_som._ydl_import", return_value=ydl_module):
             assert sc.resolve_user("https://x") is None
 
-    def test_resolve_user_exception_returns_none(self):
+    def test_resolve_user_exception_raises(self):
         sc = SoundCloudYTDLP()
         ydl_module = MagicMock()
         ydl_module.YoutubeDL.side_effect = RuntimeError
         with patch("nuvem_de_som._ydl_import", return_value=ydl_module):
-            assert sc.resolve_user("https://x") is None
+            with pytest.raises(RuntimeError):
+                sc.resolve_user("https://x")
 
     def test_resolve_user_propagates_import_error(self):
         sc = SoundCloudYTDLP()
@@ -965,7 +972,8 @@ class TestYtdlp:
         ydl_module = MagicMock()
         ydl_module.YoutubeDL.side_effect = RuntimeError
         with patch("nuvem_de_som._ydl_import", return_value=ydl_module):
-            assert sc.resolve_track("https://x") is None
+            with pytest.raises(RuntimeError):
+                sc.resolve_track("https://x")
 
     def test_resolve_track_propagates_import_error(self):
         sc = SoundCloudYTDLP()
@@ -1056,13 +1064,14 @@ class TestOrchestrator:
                               return_value="R"):
                 assert sc.resolve_track("u") == "R"
 
-    def test_resolve_track_returns_none_when_all_fail(self):
+    def test_resolve_track_raises_when_all_fail(self):
         sc = SoundCloud()
         for b in sc._chain:
             patch.object(b, "resolve_track",
                          side_effect=RuntimeError).start()
         try:
-            assert sc.resolve_track("u") is None
+            with pytest.raises(RuntimeError):
+                sc.resolve_track("u")
         finally:
             patch.stopall()
 

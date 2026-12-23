@@ -11,7 +11,11 @@ url = sc.resolve_stream(track_url, prefer="hls")
 `ValueError`.
 
 `resolve_stream` returns the direct audio URL as a string, or `None` when
-resolution fails.
+the track does not exist or has no stream. A failed request raises.
+
+`SoundCloudAPI.download_track` writes a temporary file, checks its length and
+renames it. It raises `RuntimeError` for an HLS stream; `SoundCloud` then tries
+yt-dlp, which can download HLS.
 
 ### SoundCloudAPI path
 

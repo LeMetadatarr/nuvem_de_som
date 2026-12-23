@@ -34,6 +34,11 @@ def export_jsonl(
 ) -> int:
     import time
 
+    """Crawl from *seeds* and append one row for each artist to *path*.
+
+    ``<path>.seen`` lists the profiles that were read. Raises ``RuntimeError``
+    after the crawl if a seed or a profile could not be read.
+    """
     path = Path(path)
     sidecar = Path(str(path) + ".seen")
 
@@ -51,17 +56,19 @@ def export_jsonl(
     count = 0
     api = SoundCloudAPI()
     with path.open("a", encoding="utf-8") as fout:
-        for entity in api.crawl(seeds, max_artists=max_artists, seen=seen):
-            row = _entity_to_dict(entity)
-            fout.write(json.dumps(row, default=str) + "\n")
-            fout.flush()
-            count += 1
-            if verbose and count % 25 == 0:
-                print(f"[soundcloud] {count} entities written", flush=True)
-            if delay > 0:
-                time.sleep(delay)
+        try:
+            for entity in api.crawl(seeds, max_artists=max_artists, seen=seen):
+                row = _entity_to_dict(entity)
+                fout.write(json.dumps(row, default=str) + "\n")
+                fout.flush()
+                count += 1
+                if verbose and count % 25 == 0:
+                    print(f"[soundcloud] {count} entities written", flush=True)
+                if delay > 0:
+                    time.sleep(delay)
+        finally:
+            sidecar.write_text("\n".join(sorted(seen)) + "\n")
 
-    sidecar.write_text("\n".join(sorted(seen)) + "\n")
     return count
 
 

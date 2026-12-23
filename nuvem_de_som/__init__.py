@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import logging
 import re
+import sys
 import threading
 import urllib.parse
 from abc import ABC, abstractmethod
@@ -246,6 +247,14 @@ def _ydl_import():
             "yt-dlp is required for downloads; "
             "install with: pip install nuvem_de_som[yt-dlp]"
         ) from e
+
+
+def _is_missing(exc: Exception) -> bool:
+    """Whether *exc* says that the item does not exist, not that a request failed."""
+    if isinstance(exc, requests.HTTPError):
+        return exc.response is not None and exc.response.status_code == 404
+    # yt-dlp has no status on its errors
+    return "HTTP Error 404" in str(exc)
 
 
 def _empty_track(url: str = "") -> dict:
@@ -461,7 +470,8 @@ class SoundCloudBase(ABC):
         prefer:
             ``"progressive"`` (direct MP3/AAC, seekable) or ``"hls"`` (m3u8).
 
-        Returns the stream URL string, or ``None`` when not resolvable.
+        Returns the stream URL string, or ``None`` when the track does not exist
+        or has no stream. A failed request raises.
         """
 
     @abstractmethod
@@ -576,6 +586,15 @@ class SoundCloudAPI(SoundCloudBase):
         # unreachable: the loop always returns or raises above
         raise RuntimeError("unexpected exit from _call retry loop")
 
+    def _resolve(self, url: str) -> dict | None:
+        """The resource at *url*, or ``None`` if there is none."""
+        try:
+            return self._call("https://api-v2.soundcloud.com/resolve", url=url)
+        except requests.HTTPError as exc:
+            if _is_missing(exc):
+                return None
+            raise
+
     @staticmethod
     def _parse_track(t: dict, artist_url: str | None = None) -> dict:
         user = t.get("user") or {}
@@ -670,11 +689,21 @@ class SoundCloudAPI(SoundCloudBase):
 
         elif kind == "playlist":
             artist_url = (resource.get("user") or {}).get("permalink_url") or ""
-            for t in resource.get("tracks") or []:
-                if collected >= limit:
-                    return
+            tracks = (resource.get("tracks") or [])[:limit]
+            # a long set names its later tracks by id only
+            ids = [str(t["id"]) for t in tracks if not t.get("title") and t.get("id")]
+            full = {}
+            for start in range(0, len(ids), 50):
+                for t in self._call("https://api-v2.soundcloud.com/tracks",
+                                    ids=",".join(ids[start:start + 50])):
+                    full[t["id"]] = t
+            tracks = [t if t.get("title") else full.get(t.get("id"), t) for t in tracks]
+            untitled = sum(1 for t in tracks if not t.get("title"))
+            if untitled:
+                log.warning("%d of %d tracks of %s have no data and are left out",
+                            untitled, len(tracks), url)
+            for t in tracks:
                 if not t.get("title"):
-                    log.debug("get_tracks: skipping untitled track in playlist %s", url)
                     continue
                 yield _track_dict_to_release(self._parse_track(t, artist_url=artist_url))
                 collected += 1
@@ -692,73 +721,62 @@ class SoundCloudAPI(SoundCloudBase):
         """
         if prefer not in _PREFER_VALUES:
             raise ValueError(f"prefer must be 'progressive' or 'hls'; got {prefer!r}")
-        try:
-            resource = self._call("https://api-v2.soundcloud.com/resolve", url=track_url)
-            transcodings = resource.get("media", {}).get("transcodings") or []
-            # Prefer the requested protocol, then the highest quality within it
-            # (mirrors _parse_transcodings so resolve_stream/download_track pick
-            # the same best-quality entry that codec/bitrate metadata describes).
-            quality_rank = {"hq": 0, "sq": 1}
-            ordered = sorted(
-                transcodings,
-                key=lambda t: (
-                    0 if t.get("format", {}).get("protocol") == prefer else 1,
-                    quality_rank.get((t.get("quality") or "").lower(), 9),
-                ),
-            )
-            for tc in ordered:
-                stream_url = tc.get("url")
-                if not stream_url:
-                    continue
-                data = self._call(stream_url)
-                result = data.get("url")
-                if result:
-                    return result
-        except Exception as exc:
-            log.debug("resolve_stream failed for %s: %s", track_url, exc)
+        resource = self._resolve(track_url)
+        if resource is None:
+            return None
+        transcodings = (resource.get("media") or {}).get("transcodings") or []
+        # Prefer the requested protocol, then the highest quality within it
+        # (mirrors _parse_transcodings so resolve_stream/download_track pick
+        # the same best-quality entry that codec/bitrate metadata describes).
+        quality_rank = {"hq": 0, "sq": 1}
+        ordered = sorted(
+            transcodings,
+            key=lambda t: (
+                0 if t.get("format", {}).get("protocol") == prefer else 1,
+                quality_rank.get((t.get("quality") or "").lower(), 9),
+            ),
+        )
+        failure = None
+        for tc in ordered:
+            stream_url = tc.get("url")
+            if not stream_url:
+                continue
+            try:
+                result = self._call(stream_url).get("url")
+            except Exception as exc:  # another transcoding may work
+                failure = exc
+                continue
+            if result:
+                return result
+        if failure:
+            raise failure
         return None
 
     def resolve_user(self, profile_url: str) -> Entity | None:
         """Resolve a profile URL to an Entity via API v2."""
-        try:
-            u = self._call("https://api-v2.soundcloud.com/resolve", url=profile_url)
-            if u.get("kind") != "user":
-                return None
-            return _user_dict_to_entity(_sc_user_to_dict(u, artist_url=profile_url))
-        except Exception as exc:
-            log.debug("resolve_user failed for %s: %s", profile_url, exc)
+        u = self._resolve(profile_url)
+        if u is None or u.get("kind") != "user":
             return None
+        return _user_dict_to_entity(_sc_user_to_dict(u, artist_url=profile_url))
 
     def resolve_track(self, track_url: str) -> Release | None:
         """Resolve a track URL to a Release via API v2."""
-        try:
-            t = self._call("https://api-v2.soundcloud.com/resolve", url=track_url)
-            if t.get("kind") != "track":
-                return None
-            return _track_dict_to_release(self._parse_track(t))
-        except Exception as exc:
-            log.debug("resolve_track failed for %s: %s", track_url, exc)
+        t = self._resolve(track_url)
+        if t is None or t.get("kind") != "track":
             return None
+        return _track_dict_to_release(self._parse_track(t))
 
     def get_followers(self, profile_url: str, limit: int = 200) -> Iterator[Entity]:
         """Yield Entity objects for users who follow the given profile."""
-        try:
-            u = self._call("https://api-v2.soundcloud.com/resolve", url=profile_url)
-            user_id = u.get("id")
-            if not user_id:
-                return
-        except Exception as exc:
-            log.debug("get_followers resolve failed for %s: %s", profile_url, exc)
+        u = self._resolve(profile_url)
+        user_id = u.get("id") if u else None
+        if not user_id:
             return
         next_href = f"https://api-v2.soundcloud.com/users/{user_id}/followers"
         collected = 0
         while next_href and collected < limit:
-            try:
-                page = self._call(next_href, limit=min(200, limit - collected),
-                                  linked_partitioning=1)
-            except Exception as exc:
-                log.debug("get_followers page failed: %s", exc)
-                break
+            page = self._call(next_href, limit=min(200, limit - collected),
+                              linked_partitioning=1)
             for u in page.get("collection") or []:
                 if collected >= limit:
                     return
@@ -768,23 +786,15 @@ class SoundCloudAPI(SoundCloudBase):
 
     def get_following(self, profile_url: str, limit: int = 200) -> Iterator[Entity]:
         """Yield Entity objects for users that the given profile follows."""
-        try:
-            u = self._call("https://api-v2.soundcloud.com/resolve", url=profile_url)
-            user_id = u.get("id")
-            if not user_id:
-                return
-        except Exception as exc:
-            log.debug("get_following resolve failed for %s: %s", profile_url, exc)
+        u = self._resolve(profile_url)
+        user_id = u.get("id") if u else None
+        if not user_id:
             return
         next_href = f"https://api-v2.soundcloud.com/users/{user_id}/followings"
         collected = 0
         while next_href and collected < limit:
-            try:
-                page = self._call(next_href, limit=min(200, limit - collected),
-                                  linked_partitioning=1)
-            except Exception as exc:
-                log.debug("get_following page failed: %s", exc)
-                break
+            page = self._call(next_href, limit=min(200, limit - collected),
+                              linked_partitioning=1)
             for u in page.get("collection") or []:
                 if collected >= limit:
                     return
@@ -794,23 +804,15 @@ class SoundCloudAPI(SoundCloudBase):
 
     def get_reposts(self, profile_url: str, limit: int = 50) -> Iterator[Release]:
         """Yield Release objects for tracks reposted by the given profile."""
-        try:
-            u = self._call("https://api-v2.soundcloud.com/resolve", url=profile_url)
-            user_id = u.get("id")
-            if not user_id:
-                return
-        except Exception as exc:
-            log.debug("get_reposts resolve failed for %s: %s", profile_url, exc)
+        u = self._resolve(profile_url)
+        user_id = u.get("id") if u else None
+        if not user_id:
             return
         next_href = f"https://api-v2.soundcloud.com/stream/users/{user_id}/reposts"
         collected = 0
         while next_href and collected < limit:
-            try:
-                page = self._call(next_href, limit=min(50, limit - collected),
-                                  linked_partitioning=1)
-            except Exception as exc:
-                log.debug("get_reposts page failed: %s", exc)
-                break
+            page = self._call(next_href, limit=min(50, limit - collected),
+                              linked_partitioning=1)
             for item in page.get("collection") or []:
                 if collected >= limit:
                     return
@@ -855,7 +857,11 @@ class SoundCloudAPI(SoundCloudBase):
         seen:
             Optional external set of already-visited profile URLs — lets the
             caller resume across multiple ``crawl()`` calls without revisiting
-            the same profiles.  The set is mutated in-place.
+            the same profiles.  The set is mutated in-place. Only a profile
+            that was read in full is added to it.
+
+        Raises ``RuntimeError`` after the last profile if a seed or a profile
+        could not be read.
         """
         from collections import deque
 
@@ -863,6 +869,7 @@ class SoundCloudAPI(SoundCloudBase):
             seen = set()
 
         frontier: deque[str] = deque()
+        errors: list[tuple[str, Exception]] = []
 
         # Resolve seeds: queries → profile URLs
         for seed in seeds:
@@ -876,41 +883,47 @@ class SoundCloudAPI(SoundCloudBase):
                             frontier.append(url)
                         break
                 except Exception as exc:
-                    log.debug("crawl: seed query %r failed: %s", seed, exc)
+                    errors.append((seed, exc))
 
         yielded = 0
+        tried: set[str] = set()
 
         while frontier:
             url = frontier.popleft()
-            if url in seen:
+            if url in seen or url in tried:
+                continue
+            tried.add(url)
+
+            # read the profile and its neighbours before it counts as seen
+            try:
+                entity = self.resolve_user(url)
+                neighbours = []
+                if entity is not None:
+                    neighbours = list(self.get_followers(url, limit=social_depth))
+                    neighbours += list(self.get_following(url, limit=social_depth))
+            except Exception as exc:
+                log.warning("crawl: %s failed: %s", url, exc)
+                errors.append((url, exc))
                 continue
             seen.add(url)
-
-            entity = self.resolve_user(url)
             if entity is None:
                 continue
+
+            for neighbour in neighbours:
+                furl = neighbour.extra.get("artist_url") or ""
+                if furl and furl not in seen:
+                    frontier.append(furl)
 
             yield entity
             yielded += 1
             if max_artists and yielded >= max_artists:
-                return
+                break
 
-            # Expand frontier via followers + following
-            try:
-                for follower in self.get_followers(url, limit=social_depth):
-                    furl = follower.extra.get("artist_url") or ""
-                    if furl and furl not in seen:
-                        frontier.append(furl)
-            except Exception as exc:
-                log.debug("crawl: get_followers failed for %s: %s", url, exc)
-
-            try:
-                for following in self.get_following(url, limit=social_depth):
-                    furl = following.extra.get("artist_url") or ""
-                    if furl and furl not in seen:
-                        frontier.append(furl)
-            except Exception as exc:
-                log.debug("crawl: get_following failed for %s: %s", url, exc)
+        if errors:
+            name, exc = errors[0]
+            raise RuntimeError(
+                f"crawl could not read {len(errors)} seeds or profiles, "
+                f"first {name}: {exc}") from exc
 
     # -- download (pure requests, no yt-dlp) ---------------------------------
 
@@ -937,7 +950,8 @@ class SoundCloudAPI(SoundCloudBase):
             Log progress to debug.
 
         Returns the path of the saved file.
-        Raises ``RuntimeError`` if the stream URL cannot be resolved.
+        Raises ``RuntimeError`` if there is no stream, if the stream is an HLS
+        playlist, or if the download is cut.
         """
         stream_url = self.resolve_stream(track_url, prefer="progressive")
         if not stream_url:
@@ -970,12 +984,29 @@ class SoundCloudAPI(SoundCloudBase):
         # kwarg allowlist drops "stream" before it reaches curl_cffi), which
         # would defeat chunked writing for large tracks. Use a plain
         # requests session for this one call so stream=True is honoured.
-        with requests.get(stream_url, stream=True, timeout=60,
-                          headers=_SC_HEADERS) as r:
-            r.raise_for_status()
-            with open(dest, "wb") as f:
-                for chunk in r.iter_content(chunk_size=65536):
-                    f.write(chunk)
+        part = dest.with_name(dest.name + ".part")
+        try:
+            with requests.get(stream_url, stream=True, timeout=60,
+                              headers=_SC_HEADERS) as r:
+                r.raise_for_status()
+                size = 0
+                with open(part, "wb") as f:
+                    for chunk in r.iter_content(chunk_size=65536):
+                        if not size and chunk.startswith(b"#EXTM3U"):
+                            raise RuntimeError(
+                                f"{track_url} has only an HLS stream, which this "
+                                "backend cannot download; use SoundCloudYTDLP")
+                        size += len(chunk)
+                        f.write(chunk)
+                length = r.headers.get("Content-Length")
+                # with a Content-Encoding the length counts the encoded bytes
+                if (length and not r.headers.get("Content-Encoding")
+                        and size != int(length)):
+                    raise RuntimeError(
+                        f"download of {track_url} is cut: {size} of {length} bytes")
+            part.replace(dest)
+        finally:
+            part.unlink(missing_ok=True)
 
         return dest
 
@@ -984,15 +1015,19 @@ class SoundCloudAPI(SoundCloudBase):
         """Download multiple tracks via the API.
 
         Returns a list of successfully downloaded file paths; failures are
-        logged and omitted.
+        logged and omitted. Raises the last error if every track failed.
         """
         results = []
+        failure = None
         for url in track_urls:
             try:
                 results.append(self.download_track(url, output_dir=output_dir,
                                                    verbose=verbose))
             except Exception as exc:
-                log.debug("download_track failed for %s: %s", url, exc)
+                log.warning("download_track failed for %s: %s", url, exc)
+                failure = exc
+        if failure and not results:
+            raise failure
         return results
 
     def download_playlist(self, playlist_url: str, output_dir: str = ".",
@@ -1002,7 +1037,7 @@ class SoundCloudAPI(SoundCloudBase):
         Tracks are saved into a sub-folder named after the artist inside
         *output_dir*.
         """
-        tracks = list(self.get_tracks(playlist_url))
+        tracks = list(self.get_tracks(playlist_url, limit=sys.maxsize))
         if not tracks:
             return []
         first_credits = tracks[0].work.credits
@@ -1206,9 +1241,10 @@ class SoundCloudHTML(SoundCloudBase):
                 return None
             return _user_dict_to_entity({"artist": artist, "artist_url": profile_url,
                                          "image": image or "", "user_id": None})
-        except Exception as exc:
-            log.debug("HTML resolve_user failed for %s: %s", profile_url, exc)
-            return None
+        except requests.HTTPError as exc:
+            if _is_missing(exc):
+                return None
+            raise
 
     def resolve_track(self, track_url: str) -> Release | None:
         """Best-effort scrape of a track page — no numeric ids.
@@ -1221,12 +1257,13 @@ class SoundCloudHTML(SoundCloudBase):
         """
         try:
             meta = self.get_track_meta(track_url)
-        except Exception as exc:
-            log.debug("HTML resolve_track failed for %s: %s", track_url, exc)
-            return None
-        if not meta:
-            return None
-        soup = self._get_soup(track_url)
+            if not meta:
+                return None
+            soup = self._get_soup(track_url)
+        except requests.HTTPError as exc:
+            if _is_missing(exc):
+                return None
+            raise
         og_title = soup.find("meta", property="og:title")
         title = og_title.get("content", "").strip() if og_title else ""
         return _track_dict_to_release({
@@ -1382,11 +1419,10 @@ class SoundCloudYTDLP(SoundCloudBase):
                         return f["url"]
                 # fall back to any format if preferred protocol not found
                 return formats[-1]["url"] if formats else info.get("url")
-        except ImportError:
-            raise
         except Exception as exc:
-            log.debug("yt-dlp resolve_stream failed for %s: %s", track_url, exc)
-            return None
+            if _is_missing(exc):
+                return None
+            raise
 
     def resolve_user(self, profile_url: str) -> Entity | None:
         """Resolve user metadata via yt-dlp channel extraction."""
@@ -1404,11 +1440,10 @@ class SoundCloudYTDLP(SoundCloudBase):
                 "image": info.get("thumbnail") or "",
                 "user_id": info.get("uploader_id") or None,
             })
-        except ImportError:
-            raise
         except Exception as exc:
-            log.debug("yt-dlp resolve_user failed for %s: %s", profile_url, exc)
-            return None
+            if _is_missing(exc):
+                return None
+            raise
 
     def resolve_track(self, track_url: str) -> Release | None:
         """Resolve a track URL via yt-dlp metadata extraction.
@@ -1421,11 +1456,10 @@ class SoundCloudYTDLP(SoundCloudBase):
             yt_dlp = _ydl_import()
             with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True}) as ydl:
                 info = ydl.extract_info(track_url, download=False) or {}
-        except ImportError:
-            raise
         except Exception as exc:
-            log.debug("yt-dlp resolve_track failed for %s: %s", track_url, exc)
-            return None
+            if _is_missing(exc):
+                return None
+            raise
         # Pass-through other extractors too — caller asked us to resolve.
         track_id = info.get("id")
         try:
@@ -1532,29 +1566,45 @@ class SoundCloud(SoundCloudBase):
         ]
 
     def _try_each(self, method: str, *args, **kwargs) -> Iterator[dict]:
-        """Yield from the first backend that returns results without raising."""
+        """Yield from the first backend that returns results.
+
+        An empty answer stays empty. If a backend failed before any backend
+        answered, and none has results, its error is raised.
+        """
+        answered = False
+        failure = None
         for b in self._chain:
             try:
                 results = list(getattr(b, method)(*args, **kwargs))
-                if results:
-                    yield from results
-                    return
             except Exception as exc:
                 log.debug("%s.%s failed, trying next backend: %s",
                           type(b).__name__, method, exc)
+                failure = failure or exc
                 continue
+            if results:
+                yield from results
+                return
+            answered = answered or failure is None
+        if failure and not answered:
+            raise failure
 
     def _try_each_value(self, method: str, *args, **kwargs):
-        """Return the first non-None result across backends."""
+        """Return the first non-None result across backends, as :meth:`_try_each`."""
+        answered = False
+        failure = None
         for b in self._chain:
             try:
                 result = getattr(b, method)(*args, **kwargs)
-                if result is not None:
-                    return result
             except Exception as exc:
                 log.debug("%s.%s failed, trying next backend: %s",
                           type(b).__name__, method, exc)
+                failure = failure or exc
                 continue
+            if result is not None:
+                return result
+            answered = answered or failure is None
+        if failure and not answered:
+            raise failure
         return None
 
     def search_tracks(self, query: str, limit: int = 10) -> Iterator[Release]:
