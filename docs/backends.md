@@ -119,6 +119,7 @@ A subclass of `SoundCloudBase`. It holds a chain of
 ```python
 sc = SoundCloud()                         # default_session() for API + HTML
 sc = SoundCloud(session=my_session)       # custom session forwarded to API + HTML
+sc = SoundCloud(timeout=5)                # seconds for each request, see errors.md
 ```
 
 ---

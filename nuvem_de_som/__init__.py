@@ -66,11 +66,13 @@ import numbers
 import re
 import sys
 import threading
+import time
 import traceback
 import urllib.parse
 from abc import ABC, abstractmethod
 from datetime import date
 from decimal import Decimal
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Iterator
 
@@ -79,7 +81,9 @@ from bs4 import BeautifulSoup
 
 from nuvem_de_som.errors import (
     AccessDenied, NotFound, SoundCloudError, StreamRestricted, Unavailable,
-    UnreadableReply,
+    UnreadableReply, _CutDownload, _HTTPUnavailable,
+    _HTTPUnreadable, _NoStream, _NotJSON, _RuntimeUnavailable, _RuntimeUnreadable,
+    _with_base,
 )
 from nuvem_de_som.transport import default_session
 
@@ -230,31 +234,74 @@ def _cause(exc: Exception) -> Exception:
     return kind(_clean(exc))
 
 
-def _status_error(status: int, headers, what: str) -> SoundCloudError:
+def _reply_of(resp) -> requests.Response:
+    """The status and headers of *resp*, without the secrets of its address."""
+    clean = requests.Response()
+    clean.status_code = resp.status_code
+    clean.headers.update(getattr(resp, "headers", None) or {})
+    clean.url = _clean(getattr(resp, "url", None) or "")
+    clean._content = b""
+    return clean
+
+
+def _wait(value) -> float | None:
+    """A Retry-After header, as seconds or as a date, in seconds from now."""
+    value = str(value or "")
+    if value.isdecimal():
+        return float(value)
+    try:
+        return max(0.0, parsedate_to_datetime(value).timestamp() - time.time())
+    except (TypeError, ValueError):
+        return None
+
+
+def _status_error(status: int, headers, what: str, response=None) -> SoundCloudError:
     message = f"{what}: HTTP {status}"
     if status in (404, 410):
-        return NotFound(message)
+        return NotFound(message, response)
     block_page = "html" in str(headers.get("Content-Type") or "").lower()
     if status in (401, 403) and not block_page:
-        return AccessDenied(message)
-    if status in (401, 403, 429) or status >= 500:
-        after = str(headers.get("Retry-After") or "")
-        return Unavailable(message, status, float(after) if after.isdigit() else None)
-    return UnreadableReply(message)
+        return AccessDenied(message, response)
+    if status in (401, 403, 408, 429) or status >= 500:
+        return _HTTPUnavailable(message, status, _wait(headers.get("Retry-After")), response)
+    return _HTTPUnreadable(message, response)
 
 
-def _get(session, url: str, what: str, **kwargs):
-    """``session.get(url)``, with every failure as a :class:`SoundCloudError`."""
+# names that requests and curl_cffi give a wrong URL or header
+_CALLER_FAULTS = frozenset(("MissingSchema", "InvalidSchema", "InvalidURL", "InvalidHeader"))
+
+
+def _get(session, url: str, what: str, *, from_reply: bool = False, **kwargs):
+    """``session.get(url)``, with every failure as a :class:`SoundCloudError`.
+    A wrong *url* is a fault of the caller, unless a reply gave it."""
     try:
         resp = session.get(url, **kwargs)
     except Exception as exc:  # requests, curl_cffi, a challenge
-        cause = _cause(exc)
+        cause, raised = _cause(exc), type(exc)
+        kept = {name: getattr(exc, name) for name in ("errno", "code")
+                if getattr(exc, name, None) is not None}
+        answer = getattr(exc, "response", None)
     else:
         if resp.status_code < 400:
             return resp
-        raise _status_error(resp.status_code, resp.headers or {}, what)
+        raise _status_error(resp.status_code, getattr(resp, "headers", None) or {}, what,
+                            _reply_of(resp))
     # raised outside the except block: no __context__ with the URL
-    raise Unavailable(f"{what}: no answer ({cause})") from cause
+    if not from_reply and any(kind.__name__ in _CALLER_FAULTS for kind in raised.__mro__):
+        raise raised(_clean(cause))  # a wrong argument, not an outage
+    # a transport may raise for a status; one below 400 on an error is no answer
+    status = getattr(answer, "status_code", None)
+    if isinstance(status, int) and status >= 400:
+        error = _status_error(status, getattr(answer, "headers", None) or {}, what,
+                              _reply_of(answer))
+    else:
+        error = Unavailable(f"{what}: no answer ({cause})",
+                            response=_reply_of(answer) if isinstance(status, int) else None)
+        error.status = None
+    error = _with_base(error, raised)
+    for name, value in kept.items():
+        setattr(error, name, value)
+    raise error from cause
 
 
 # what the parsing of a reply with an unknown layout can raise
@@ -310,11 +357,20 @@ def _reading(what: str):
     :class:`UnreadableReply`."""
     try:
         yield
-    except (_WrongArgument, _OddLimit):
+    except (SoundCloudError, _WrongArgument, _OddLimit, requests.RequestException):
         raise
     except _BAD_REPLY as exc:
+        if any(kind.__name__ in _CALLER_FAULTS for kind in type(exc).__mro__):
+            raise
         _debug(what, exc)
-        raise UnreadableReply(f"{what}: the reply cannot be read") from _cause(exc)
+        raise _unreadable(f"{what}: the reply cannot be read", exc) from _cause(exc)
+
+
+def _unreadable(message: str, exc: Exception) -> UnreadableReply:
+    """An :class:`UnreadableReply` that is also the builtin error of the parser,
+    where Python can join the two."""
+    error = UnreadableReply(message)
+    return _with_base(error, type(exc)) if type(exc).__module__ == "builtins" else error
 
 
 def _name(entry, number: int) -> str:
@@ -363,7 +419,7 @@ class _Items:
     def end(self) -> None:
         self.report()
         if self.error is not None and not self.read:
-            raise UnreadableReply(f"{self.what}: no item can be read") from self.error
+            raise _unreadable(f"{self.what}: no item can be read", self.error) from self.error
 
 
 def _seconds(value) -> int | float | None:
@@ -400,19 +456,20 @@ def _kind(resource: dict, url: str) -> str:
     return kind
 
 
-def _fetch_client_id(session=None) -> str:
+def _fetch_client_id(session=None, timeout: float | None = None) -> str:
     """Extract SoundCloud API client_id from their bundled JS files."""
     s = session if session is not None else requests
     what = "client_id of soundcloud.com"
     try:
-        resp = _get(s, "https://soundcloud.com/", what, timeout=10, headers=_SC_HEADERS)
+        resp = _get(s, "https://soundcloud.com/", what, timeout=timeout or 10,
+                    headers=_SC_HEADERS)
     except NotFound as exc:  # not the item that the caller asked for
-        raise Unavailable(str(exc), 404) from None
+        raise _HTTPUnavailable(str(exc), 404, response=exc.response) from None
     script_urls = re.findall(r'<script[^>]+src="(https://[^"]+\.js[^"]*)"', resp.text)
     failure = None
     for src in reversed(script_urls):  # last bundles contain app config
         try:
-            js = s.get(src, timeout=10).text
+            js = s.get(src, timeout=timeout or 10).text
         except Exception as exc:
             failure = _cause(exc)
             log.debug("Failed to fetch a JS bundle: %s", failure)
@@ -422,24 +479,26 @@ def _fetch_client_id(session=None) -> str:
             if m:
                 return m.group(1)
     if failure:
-        raise Unavailable(f"{what}: a script did not load") from failure
-    raise UnreadableReply(f"{what}: not found in its scripts")
+        raise _RuntimeUnavailable(f"{what}: a script did not load") from failure
+    raise _RuntimeUnreadable(f"{what}: not found in its scripts")
 
 
 def _crawl_error(errors: list) -> Unavailable:
     name, exc = errors[0]
-    error = Unavailable(_clean(
+    error = _RuntimeUnavailable(_clean(
         f"crawl could not read {len(errors)} seeds or profiles, "
         f"first {name.split('?')[0]}: {exc}"), getattr(exc, "status", None))
     error.__cause__ = exc
     return error
 
 
-def _get_client_id(session=None) -> str:
+def _get_client_id(session=None, timeout: float | None = None) -> str:
     global _CLIENT_ID
     with _CLIENT_ID_LOCK:
         if not _CLIENT_ID:
-            _CLIENT_ID = _fetch_client_id(session=session)
+            # a timeout is passed on only when set: a patch may not take one
+            limit = {} if timeout is None else {"timeout": timeout}
+            _CLIENT_ID = _fetch_client_id(session=session, **limit)
         return _CLIENT_ID
 
 
@@ -468,8 +527,13 @@ def _ydl_call(what: str, call):
         status = re.search(r"HTTP Error (\d{3})", str(exc))
         status = int(status[1]) if status else None
         cause = _cause(exc)
+        library = type(exc) if type(exc).__module__.startswith("yt_dlp") else None
     error = (_status_error(status, {}, what) if status
              else Unavailable(f"{what}: yt-dlp failed"))
+    error.status = status
+    if library:  # a caller may catch the error of yt-dlp
+        error = _with_base(error, library)
+        error.exc_info = None
     raise error from cause
 
 
@@ -831,24 +895,36 @@ class SoundCloudAPI(SoundCloudBase):
     for browser impersonation).  Defaults to :func:`transport.default_session`.
     """
 
-    def __init__(self, session=None):
-        self.session = session if session is not None else default_session()
+    timeout = None  # a subclass may not call __init__
 
-    def _call(self, endpoint: str, **params) -> dict:
+    def __init__(self, session=None, timeout: float | None = None):
+        """*timeout* is the limit in seconds of each request; the default is 10,
+        and 60 for a download."""
+        self.session = session if session is not None else default_session()
+        self.timeout = timeout
+
+    def _call(self, endpoint: str, *, from_reply: bool = False, **params) -> dict:
         """Call an API v2 endpoint; refresh client_id automatically on 401/403."""
         item = params.get("url") or params.get("q") or ""
         item = str(item).split("?")[0]
         what = _clean(f"SoundCloud {urllib.parse.urlsplit(endpoint).path} {item}".strip())
         for attempt in range(2):
-            cid = _get_client_id(session=self.session)
+            limit = {} if self.timeout is None else {"timeout": self.timeout}
+            cid = _get_client_id(session=self.session, **limit)
             try:
                 resp = _get(
-                    self.session, endpoint, what,
+                    self.session, endpoint, what, from_reply=from_reply,
                     params={"client_id": cid, **params},
-                    timeout=10,
+                    timeout=self.timeout or 10,
                     headers=_SC_HEADERS,
                 )
                 break
+            except NotFound as exc:
+                # the API answers JSON: a 404 page does not say the item is gone
+                kind = str(exc.response.headers.get("Content-Type") or "").lower()
+                if "html" not in kind:
+                    raise
+                raise _HTTPUnavailable(str(exc), 404, response=exc.response) from exc.__cause__
             except (AccessDenied, Unavailable) as exc:
                 # a rejected id, or a challenge that a new id may pass
                 rejected = (isinstance(exc, AccessDenied)
@@ -861,14 +937,17 @@ class SoundCloudAPI(SoundCloudBase):
         try:
             data = resp.json()
         except (ValueError, RecursionError) as exc:
-            cause = _cause(exc)
+            cause, raised = _cause(exc), type(exc)
         else:
             # /tracks?ids= is the one endpoint that answers with a list
             wanted = list if urllib.parse.urlsplit(endpoint).path == "/tracks" else dict
             if isinstance(data, wanted):
                 return data
             raise UnreadableReply(f"{what}: the reply has an unknown layout")
-        raise UnreadableReply(f"{what}: the reply is not JSON") from cause
+        error = _NotJSON(f"{what}: the reply is not JSON")
+        if raised is RecursionError:
+            error = _with_base(error, raised)
+        raise error from cause
 
     def _page(self, endpoint: str, *, may_lack: bool = False, **params) -> dict:
         """A reply that has a ``collection`` list, which can be empty.
@@ -920,16 +999,21 @@ class SoundCloudAPI(SoundCloudBase):
                 break
             seen.add(endpoint)
             page = self._page(endpoint, may_lack=may_lack, limit=min(size, limit - collected),
-                              linked_partitioning=1)
+                              linked_partitioning=1,
+                              from_reply=len(seen) > 1)  # a next_href
             may_lack = False
+            before = items.read
             for item in items.each(page["collection"], convert):
                 yield item
                 collected += 1
                 if collected >= limit:
                     items.report()
                     return
-            bad_pages += bool(items.report())
-            if bad_pages >= 2 and not items.read:
+            # two pages in a row with nothing readable end the list
+            bad_pages = bad_pages + 1 if items.report() and items.read == before else 0
+            if bad_pages >= 2:
+                if items.read:
+                    log.warning("%s: two pages cannot be read, so the list ends here", what)
                 break
             endpoint = page.get("next_href")
             if endpoint and not str(endpoint).startswith("http"):
@@ -1117,7 +1201,7 @@ class SoundCloudAPI(SoundCloudBase):
                 failure = UnreadableReply(f"{what}: a transcoding has no address")
                 continue
             try:
-                reply = self._call(stream_url)
+                reply = self._call(stream_url, from_reply=True)
             except SoundCloudError as exc:  # another transcoding may work
                 failure = exc
                 continue
@@ -1309,8 +1393,17 @@ class SoundCloudAPI(SoundCloudBase):
         :class:`UnreadableReply` for an HLS playlist, and :class:`Unavailable`
         if the download is cut.
         """
-        stream_url = self.resolve_stream(track_url, prefer="progressive",
-                                         allow_restricted=allow_restricted)
+        try:
+            stream_url = self.resolve_stream(track_url, prefer="progressive",
+                                             allow_restricted=allow_restricted)
+        except NotFound as exc:
+            raise _NoStream(str(exc), exc.response) from exc.__cause__
+        except UnreadableReply as exc:
+            raise _with_base(exc, RuntimeError) from exc.__cause__
+        except Unavailable as exc:
+            if exc.status != 404:  # a 404 page of the API
+                raise
+            raise _with_base(exc, RuntimeError) from exc.__cause__
         what = _clean(f"download of {track_url.split('?')[0]}")
 
         # Fetch metadata for a proper filename
@@ -1351,13 +1444,13 @@ class SoundCloudAPI(SoundCloudBase):
         part = dest.with_name(dest.name + ".part")
         failure = None
         try:
-            with _get(requests, stream_url, what, stream=True, timeout=60,
-                      headers=_SC_HEADERS) as r:
+            with _get(requests, stream_url, what, from_reply=True, stream=True,
+                      timeout=self.timeout or 60, headers=_SC_HEADERS) as r:
                 size = 0
                 with open(part, "wb") as f:
                     for chunk in r.iter_content(chunk_size=65536):
                         if not size and chunk.startswith(b"#EXTM3U"):
-                            raise UnreadableReply(
+                            raise _RuntimeUnreadable(
                                 f"{what}: only an HLS stream, which this backend "
                                 "cannot download; use SoundCloudYTDLP")
                         size += len(chunk)
@@ -1368,14 +1461,16 @@ class SoundCloudAPI(SoundCloudBase):
                 # with a Content-Encoding the length counts the encoded bytes
                 if (length is not None and not r.headers.get("Content-Encoding")
                         and size != length):
-                    raise Unavailable(f"{what}: cut after {size} of {length} bytes")
+                    raise _CutDownload(f"{what}: cut after {size} of {length} bytes")
             part.replace(dest)
+        except SoundCloudError:
+            raise
         except requests.RequestException as exc:  # the stream stopped
             failure = _cause(exc)
         finally:
             part.unlink(missing_ok=True)
         if failure:
-            raise Unavailable(f"{what}: the stream stopped") from failure
+            raise _CutDownload(f"{what}: the stream stopped") from failure
 
         saved = DownloadedTrack(dest)
         saved.restriction = stream_url.restriction  # resolve_stream warned
@@ -1445,12 +1540,16 @@ class SoundCloudHTML(SoundCloudBase):
     for browser impersonation).  Defaults to :func:`transport.default_session`.
     """
 
-    def __init__(self, session=None):
+    timeout = None  # a subclass may not call __init__
+
+    def __init__(self, session=None, timeout: float | None = None):
+        """*timeout* is the limit in seconds of each request; the default is 10."""
         self.session = session if session is not None else default_session()
+        self.timeout = timeout
 
     def _get_soup(self, url: str) -> BeautifulSoup:
         resp = _get(self.session, url, _clean(f"SoundCloud page {url.split('?')[0]}"),
-                    timeout=10, headers=_SC_HEADERS)
+                    timeout=self.timeout or 10, headers=_SC_HEADERS)
         return BeautifulSoup(resp.content, "html.parser")
 
     @staticmethod
@@ -1707,8 +1806,14 @@ class SoundCloudYTDLP(SoundCloudBase):
     Requires ``pip install nuvem_de_som[yt-dlp]``.
     """
 
-    @staticmethod
-    def _ydl(extra_opts: dict | None = None):
+    _limit: dict = {}  # a subclass may not call __init__
+
+    def __init__(self, timeout: float | None = None):
+        """*timeout* is the socket limit of yt-dlp in seconds; yt-dlp has its
+        own default."""
+        self._limit = {"socket_timeout": timeout} if timeout else {}
+
+    def _ydl(self, extra_opts: dict | None = None):
         yt_dlp = _ydl_import()
         opts = {
             "quiet": True,
@@ -1716,6 +1821,7 @@ class SoundCloudYTDLP(SoundCloudBase):
             "extract_flat": True,
             "skip_download": True,
         }
+        opts.update(self._limit)
         opts.update(extra_opts or {})
         return yt_dlp.YoutubeDL(opts)
 
@@ -1781,7 +1887,7 @@ class SoundCloudYTDLP(SoundCloudBase):
 
     def _stream(self, yt_dlp, what: str, track_url: str, prefer: str,
                 allow_restricted: bool) -> str:
-        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True}) as ydl:
+        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, **self._limit}) as ydl:
             info = _ydl_call(what, lambda: ydl.extract_info(track_url, download=False)) or {}
         formats = info.get("formats") or []
         if not allow_restricted:
@@ -1808,7 +1914,7 @@ class SoundCloudYTDLP(SoundCloudBase):
     def _profile(self, profile_url: str) -> Entity:
         yt_dlp = _ydl_import()
         what = _clean(f"profile {profile_url.split('?')[0]}")
-        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True,
+        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, **self._limit,
                                "extract_flat": True, "playlistend": 0}) as ydl:
             info = _ydl_call(what, lambda: ydl.extract_info(profile_url, download=False)) or {}
         uploader = info.get("uploader") or info.get("channel") or ""
@@ -1833,7 +1939,7 @@ class SoundCloudYTDLP(SoundCloudBase):
 
     def _track(self, track_url: str) -> Release:
         yt_dlp = _ydl_import()
-        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True}) as ydl:
+        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, **self._limit}) as ydl:
             info = _ydl_call(_clean(f"track {track_url.split('?')[0]}"),
                              lambda: ydl.extract_info(track_url, download=False)) or {}
         # Pass-through other extractors too — caller asked us to resolve.
@@ -1880,7 +1986,7 @@ class SoundCloudYTDLP(SoundCloudBase):
         }
         if not allow_restricted:
             opts["format"] = "bestaudio[format_id!*=preview]/best[format_id!*=preview]"
-        with yt_dlp.YoutubeDL(opts) as ydl:
+        with yt_dlp.YoutubeDL({**opts, **self._limit}) as ydl:
             _ydl_call(_clean("download of " + " ".join(u.split("?")[0] for u in urls)),
                       lambda: ydl.download(urls))
         return downloaded
@@ -1949,12 +2055,14 @@ class SoundCloud(SoundCloudBase):
     does NOT honour an injected session.
     """
 
-    def __init__(self, session=None):
+    def __init__(self, session=None, timeout: float | None = None):
+        """*timeout* is the limit in seconds of each request of every backend."""
         self.session = session if session is not None else default_session()
+        limit = {} if timeout is None else {"timeout": timeout}
         self._chain: list[SoundCloudBase] = [
-            SoundCloudAPI(session=self.session),
-            SoundCloudYTDLP(),
-            SoundCloudHTML(session=self.session),
+            SoundCloudAPI(session=self.session, **limit),
+            SoundCloudYTDLP(**limit),
+            SoundCloudHTML(session=self.session, **limit),
         ]
 
     def _try_each(self, method: str, *args, **kwargs) -> Iterator[dict]:
