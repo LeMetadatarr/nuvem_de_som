@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.6a1](https://github.com/LeMetadatarr/nuvem_de_som/tree/1.0.6a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/1.0.5a1...1.0.6a1)
+
+**Merged pull requests:**
+
+- fix: keep a private link from the web archive with old releases of unblock\_requests [\#73](https://github.com/LeMetadatarr/nuvem_de_som/pull/73) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.0.5a1](https://github.com/LeMetadatarr/nuvem_de_som/tree/1.0.5a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/1.0.4a2...1.0.5a1)
