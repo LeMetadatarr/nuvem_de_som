@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.7a1](https://github.com/LeMetadatarr/nuvem_de_som/tree/1.0.7a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/1.0.6a1...1.0.7a1)
+
+**Merged pull requests:**
+
+- fix: mask the token of a private link in the logs of the session [\#72](https://github.com/LeMetadatarr/nuvem_de_som/pull/72) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.0.6a1](https://github.com/LeMetadatarr/nuvem_de_som/tree/1.0.6a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/1.0.5a1...1.0.6a1)
@@ -236,6 +244,34 @@
 **Merged pull requests:**
 
 - feat: nds terminal client — search, browse, play, download [\#9](https://github.com/LeMetadatarr/nuvem_de_som/pull/9) ([JarbasAl](https://github.com/JarbasAl))
+
+## [0.0.2](https://github.com/LeMetadatarr/nuvem_de_som/tree/0.0.2) (2026-04-28)
+
+[Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/0.0.2a2...0.0.2)
+
+## [0.0.2a2](https://github.com/LeMetadatarr/nuvem_de_som/tree/0.0.2a2) (2026-04-28)
+
+[Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/0.0.2a1...0.0.2a2)
+
+**Merged pull requests:**
+
+- refactor: clean 3-backend architecture with full metadata, audit fixes, and download support [\#7](https://github.com/LeMetadatarr/nuvem_de_som/pull/7) ([JarbasAl](https://github.com/JarbasAl))
+
+## [0.0.2a1](https://github.com/LeMetadatarr/nuvem_de_som/tree/0.0.2a1) (2026-04-27)
+
+[Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/0.0.1...0.0.2a1)
+
+**Merged pull requests:**
+
+- fix: add smoke tests so build-tests CI passes [\#3](https://github.com/LeMetadatarr/nuvem_de_som/pull/3) ([JarbasAl](https://github.com/JarbasAl))
+
+## [0.0.1](https://github.com/LeMetadatarr/nuvem_de_som/tree/0.0.1) (2026-04-27)
+
+[Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/69dcba51993b2fc5c5d870b595dd950e9d71b679...0.0.1)
+
+**Merged pull requests:**
+
+- modernize: pyproject.toml, yt-dlp, bug fixes, docs, CI [\#1](https://github.com/LeMetadatarr/nuvem_de_som/pull/1) ([JarbasAl](https://github.com/JarbasAl))
 
 
 
