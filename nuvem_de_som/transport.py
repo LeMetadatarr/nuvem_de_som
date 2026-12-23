@@ -13,7 +13,8 @@ Selection
    ``CloudflareSession`` (a drop-in ``requests.Session`` with anti-bot
    handling, an escalation ladder, and Wayback fallback). This is the
    default when the ``stealth`` extra is installed and no transport is
-   forced via the environment.
+   forced via the environment. ``NUVEM_WAYBACK_FALLBACK=0`` turns the
+   fallback off. The address of a private link never goes to the archive.
 3. Otherwise → plain ``requests.Session()``.
 
 Users can also pass any compatible session directly via the ``session=`` kwarg

@@ -62,7 +62,7 @@ nds download https://soundcloud.com/acidkid --playlist -o music
 | `-o`, `--output-dir` | `.` | folder of the files |
 | `-p`, `--playlist` | off | download all tracks of an artist or a set |
 
-`download` does not work with `--backend html`, which has no download method.
+The `html` backend cannot download. With `--backend html`, `download` prints this and exits with status 1.
 
 ## Players
 
