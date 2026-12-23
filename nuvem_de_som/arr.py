@@ -50,13 +50,7 @@ except ModuleNotFoundError as e:
                       "install it from a clone of https://github.com/LeMetadatarr/arrkit") from e
 
 from nuvem_de_som import (
-    SoundCloudAPI,
-    _build_genres,
-    _clean,
-    _map_license,
-    _set_dict_to_release,
-    _track_dict_to_release,
-    restriction,
+    SoundCloudAPI, _build_genres, _clean, _map_license, _set_dict_to_release, _track_dict_to_release, restriction, _Items,
 )
 
 log = logging.getLogger(__name__)
@@ -455,10 +449,12 @@ class SoundCloud(Indexer):
                 found = []
                 for kind in kinds:
                     data = api._page(f"{API}/search/{'playlists' if kind == 'sets' else 'tracks'}", q=term, limit=self.limit())
-                    for raw in data["collection"]:
-                        r = self.album(raw) if kind == "sets" else self.track(raw)
+                    make = self.album if kind == "sets" else self.track
+                    items = _Items(_clean(f"SoundCloud search {kind} {term}"))
+                    for (r,) in items.each(data["collection"], lambda raw: (make(raw),)):
                         if r:
                             found.append(r)
+                    items.end()
                 if found:
                     return found
         return []
@@ -475,15 +471,16 @@ class SoundCloud(Indexer):
                     if user.get("kind") != "user":
                         raise ValueError("not a profile address")
                     page = api._page(f"{API}/users/{user['id']}/tracks", limit=self.limit(), linked_partitioning=1)
+                    items = _Items(_clean(f"rss {url}"))
+                    artist_url = user.get("permalink_url") or url
+                    recent = lambda raw: (self.track(raw, artist_url=artist_url) if date_of(raw) >= cutoff else None,)
+                    out += [r for (r,) in items.each(page["collection"], recent) if r]
+                    items.end()
                 except Exception as e:
                     failed.append(_clean(f"{url}: {type(e).__name__}: {e}"))
                     log.warning("rss: left out %s", failed[-1])
                     continue
                 read += 1
-                for raw in page["collection"]:
-                    r = self.track(raw, artist_url=user.get("permalink_url") or url) if date_of(raw) >= cutoff else None
-                    if r:
-                        out.append(r)
         if failed and not read:
             raise IndexerError("soundcloud: " + "; ".join(failed))
         return sorted(out, key=lambda r: r["published"], reverse=True)

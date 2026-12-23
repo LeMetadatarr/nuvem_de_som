@@ -10,7 +10,7 @@ A failed call raises one of these classes. All of them are subclasses of
 | `Unavailable` | No usable answer: time limit, connection, 429, 5xx, a block page, or a cut download | `status` (HTTP status or `None`), `retry_after` (seconds or `None`) |
 | `AccessDenied` | 401 or 403 that is not a block page | |
 | `StreamRestricted` | A subclass of `AccessDenied`: the caller set `allow_restricted=False`, and the track has no full, plain stream | `reason`: `"preview"`, `"blocked"` or `"encrypted"` |
-| `UnreadableReply` | The reply has a layout that the library does not know | |
+| `UnreadableReply` | The reply has a layout or a value that the library cannot read | |
 
 ```python
 from nuvem_de_som import NotFound, SoundCloud, SoundCloudError, StreamRestricted
@@ -38,6 +38,18 @@ package raises `ImportError`. `SoundCloudHTML.resolve_stream` raises
 A search returns an empty list when nothing matches. `get_tracks`,
 `get_followers`, `get_following` and `get_reposts` raise `NotFound` when the
 URL does not exist.
+
+A search or a list leaves out an item that it cannot read, with a warning that
+names the item, and gives the other items. It raises `UnreadableReply`, after
+the last item, when it could read none of the items. A call for one item raises
+`UnreadableReply`. An unknown date or duration does not make an item
+unreadable: `release_date` or `work.runtime` is `None`. A set without a list of
+tracks and a reply without `kind` raise `UnreadableReply`. A set with an empty
+list of tracks is empty.
+
+No call raises another class for a bad reply. The `__cause__` keeps the type of
+the first error. The arr indexer follows the same rule for its search and for
+RSS.
 
 `crawl` leaves out a profile that does not exist. `SoundCloudAPI.crawl` raises
 `Unavailable` after the last profile when a seed, a profile or its followers
@@ -89,6 +101,12 @@ followers, following and reposts ended early or empty.
 | the same three: reply without `kind` | used the id, or empty | `UnreadableReply` |
 | API call: the reply is `null` or a list | `AttributeError`, or empty | `UnreadableReply` |
 | `search_*`: nothing found | empty | empty |
+| search or list: one item that cannot be read | `TypeError`, `AttributeError` or `ValidationError`, and no items after it | the other items, with a warning |
+| search or list: no item can be read | the same errors | `UnreadableReply` after the last item |
+| single item that cannot be read | the same errors, or `KeyError` | `UnreadableReply` |
+| track with an unknown duration or date | `TypeError` or `ValidationError` | the track, with `None` |
+| `get_tracks` of a set without a list of tracks | empty | `UnreadableReply` |
+| `get_tracks`: reply without `kind` | empty | `UnreadableReply` |
 | API search, `get_tracks` of a user, followers, following: reply without a `collection` list | empty, or ended early | `UnreadableReply`, after the items of the earlier pages |
 | `get_reposts`, first page: `collection` is missing or `null` | empty | empty, with a warning |
 | `get_reposts`, later page: `collection` is missing or `null` | ended early | `UnreadableReply`, after the items of the earlier pages |

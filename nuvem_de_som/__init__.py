@@ -58,6 +58,7 @@ People/user methods return ``mediavocab.Entity`` objects::
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import re
@@ -65,6 +66,7 @@ import sys
 import threading
 import urllib.parse
 from abc import ABC, abstractmethod
+from datetime import date
 from pathlib import Path
 from typing import Iterator
 
@@ -214,6 +216,10 @@ def _clean(text: object) -> str:
 def _cause(exc: Exception) -> Exception:
     """*exc* again, without secrets in its text: a traceback prints the cause."""
     kind = type(exc)
+    if isinstance(exc, ValueError) and callable(getattr(exc, "errors", None)):
+        # a pydantic error quotes the input, cut where the mask cannot see a token
+        return ValueError("; ".join(
+            f"{'.'.join(map(str, error['loc']))}: {error['type']}" for error in exc.errors()))
     if kind.__module__ not in ("builtins", "requests.exceptions") or issubclass(kind, ValueError):
         kind = next((base for base in (requests.RequestException, ValueError, RuntimeError)
                      if isinstance(exc, base)), OSError)
@@ -245,6 +251,87 @@ def _get(session, url: str, what: str, **kwargs):
         raise _status_error(resp.status_code, resp.headers or {}, what)
     # raised outside the except block: no __context__ with the URL
     raise Unavailable(f"{what}: no answer ({cause})") from cause
+
+
+# what the parsing of a reply with an unknown layout can raise
+_BAD_REPLY = (AttributeError, IndexError, KeyError, TypeError, ValueError)
+
+
+@contextlib.contextmanager
+def _reading(what: str):
+    """Around the parsing of a reply: another type of error becomes
+    :class:`UnreadableReply`."""
+    try:
+        yield
+    except _BAD_REPLY as exc:
+        raise UnreadableReply(f"{what}: the reply cannot be read") from _cause(exc)
+
+
+def _name(entry, number: int) -> str:
+    if isinstance(entry, dict):
+        inner = entry.get("track") if isinstance(entry.get("track"), dict) else entry
+        for key in ("permalink_url", "url", "id", "title"):
+            if inner.get(key):
+                return _clean(str(inner[key]).split("?")[0])[:100]
+    return f"#{number + 1}"
+
+
+class _Items:
+    """The items of a list. One that cannot be read is left out with a warning;
+    :meth:`end` raises when none could be read."""
+
+    def __init__(self, what: str):
+        self.what, self.read, self.error = what, 0, None
+
+    def bad(self, entry, number: int, exc: Exception) -> None:
+        self.error = _cause(exc)
+        log.warning("%s: item %s cannot be read and is left out (%s)",
+                    self.what, _name(entry, number), type(exc).__name__)
+
+    def each(self, entries, convert):
+        """``convert`` of each entry; ``None`` is an entry to pass over."""
+        for number, entry in enumerate(entries):
+            try:
+                item = convert(entry)
+            except _BAD_REPLY as exc:
+                self.bad(entry, number, exc)
+                continue
+            if item is not None:
+                self.read += 1
+                yield item
+
+    def end(self) -> None:
+        if self.error is not None and not self.read:
+            raise UnreadableReply(f"{self.what}: no item can be read") from self.error
+
+
+def _seconds(value) -> int | float | None:
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _release_date(value) -> str | None:
+    """The date of an ISO 8601 text, or None."""
+    if not isinstance(value, str) or len(value) < 10:
+        return None
+    try:
+        return date.fromisoformat(value[:10]).isoformat()
+    except ValueError:
+        return None
+
+
+def _transcodings(raw: dict) -> list:
+    """The transcodings of the raw track *raw* that can be read."""
+    found = (raw.get("media") or {}).get("transcodings") or []
+    if not isinstance(found, list) or (found and not any(isinstance(t, dict) for t in found)):
+        raise TypeError("the transcodings cannot be read")
+    return [t for t in found if isinstance(t, dict)]
+
+
+def _kind(resource: dict, url: str) -> str:
+    kind = resource.get("kind")
+    if not kind or not isinstance(kind, str):
+        raise UnreadableReply(_clean(f"no kind in the reply for {url.split('?')[0]}"))
+    return kind
 
 
 def _fetch_client_id(session=None) -> str:
@@ -323,7 +410,7 @@ def _ydl_call(what: str, call):
 def restriction(raw: dict) -> str:
     """Why the raw track *raw* has no full, plain stream: ``"preview"``,
     ``"blocked"``, ``"encrypted"``, or ``""`` when it has one."""
-    transcodings = (raw.get("media") or {}).get("transcodings") or []
+    transcodings = _transcodings(raw)
     if raw.get("policy") == "BLOCK" or raw.get("access") == "blocked":
         return "blocked"
     if (raw.get("access") not in (None, "playable") or raw.get("policy") == "SNIP"
@@ -405,7 +492,8 @@ def _track_dict_to_release(d: dict) -> Release:
     work = Work(
         title=d.get("title") or "",
         media_type=MediaType.MUSIC,
-        runtime=float(d["duration"]) if d.get("duration") is not None else None,
+        runtime=(float(d["duration"])
+                 if _seconds(d.get("duration")) is not None else None),
         credits=credits,
         content_genres=list(d.get("content_genres") or []),
         production_country=d.get("country") or "",
@@ -434,9 +522,12 @@ def _sc_user_to_dict(u: dict, artist_url: str | None = None) -> dict:
     resolve_user, get_followers, get_following, …) produces a consistent
     representation with the same optional fields present.
     """
+    url = artist_url or u.get("permalink_url") or ""
+    if not isinstance(url, str):
+        raise TypeError("the address of the user is not text")
     return {
         "artist":           u.get("username") or "",
-        "artist_url":       artist_url or u.get("permalink_url") or "",
+        "artist_url":       url,
         "image":            u.get("avatar_url") or "",
         "user_id":          u.get("id"),
         "country":          u.get("country_code") or "",
@@ -734,30 +825,47 @@ class SoundCloudAPI(SoundCloudBase):
 
     def _resolve_kind(self, url: str, kind: str) -> dict:
         resource = self._resolve(url)
-        if not resource.get("kind"):
-            raise UnreadableReply(_clean(f"no kind in the reply for {url.split('?')[0]}"))
-        if resource["kind"] != kind:
+        if _kind(resource, url) != kind:
             raise NotFound(_clean(f"no {kind} at {url.split('?')[0]}"))
         return resource
 
     def _user_id(self, profile_url: str):
-        user_id = self._resolve_kind(profile_url, "user").get("id")
-        if not user_id:
+        return self._id_of(self._resolve_kind(profile_url, "user"), profile_url)
+
+    @staticmethod
+    def _id_of(resource: dict, profile_url: str) -> int:
+        user_id = resource.get("id")
+        if not user_id or not isinstance(user_id, int):
             raise UnreadableReply(_clean(f"no user id for {profile_url.split('?')[0]}"))
         return user_id
+
+    def _list(self, what: str, endpoint: str, limit: int, size: int, convert,
+              may_lack: bool = False) -> Iterator:
+        """The items of the pages of *endpoint*, at most *limit*. With
+        *may_lack*, the first page may lack its list."""
+        items, collected = _Items(what), 0
+        while endpoint and collected < limit:
+            page = self._page(endpoint, may_lack=may_lack, limit=min(size, limit - collected),
+                              linked_partitioning=1)
+            may_lack = False
+            for item in items.each(page["collection"], convert):
+                yield item
+                collected += 1
+                if collected >= limit:
+                    return
+            endpoint = page.get("next_href")
+        items.end()
 
     @staticmethod
     def _parse_track(t: dict, artist_url: str | None = None) -> dict:
         user = t.get("user") or {}
         image = t.get("artwork_url") or user.get("avatar_url") or ""
-        duration = (t["duration"] // 1000) if t.get("duration") is not None else None
-        codec, bitrate = _parse_transcodings(
-            ((t.get("media") or {}).get("transcodings") or [])
-        )
+        duration = _seconds(t.get("duration"))
+        duration = duration // 1000 if duration is not None else None
+        codec, bitrate = _parse_transcodings(_transcodings(t))
         # SoundCloud release dates are ISO 8601 (e.g. ``2018-09-25T15:36:31Z``).
         # Take the date prefix only — Release.release_date is validated as IsoDate.
-        created_at = t.get("display_date") or t.get("created_at") or ""
-        release_date = created_at[:10] if len(created_at) >= 10 else None
+        release_date = _release_date(t.get("display_date") or t.get("created_at"))
         return {
             "title": t.get("title") or "",
             "url": t.get("permalink_url") or "",
@@ -779,90 +887,105 @@ class SoundCloudAPI(SoundCloudBase):
             "country": (user.get("country_code") or "") if user else "",
         }
 
+    def _search(self, kind: str, query: str, limit: int, convert) -> Iterator:
+        what = _clean(f"SoundCloud search {kind} {query.split('?')[0]}")
+        with _reading(what):
+            data = self._page(f"https://api-v2.soundcloud.com/search/{kind}",
+                              q=query, limit=limit)
+            items = _Items(what)
+            yield from items.each(data["collection"], convert)
+            items.end()
+
+    def _track(self, t: dict, artist_url: str | None = None) -> Release:
+        return _track_dict_to_release(self._parse_track(t, artist_url=artist_url))
+
     def search_tracks(self, query: str, limit: int = 10) -> Iterator[Release]:
-        data = self._page(
-            "https://api-v2.soundcloud.com/search/tracks", q=query, limit=limit
-        )
-        for t in data["collection"]:
-            yield _track_dict_to_release(self._parse_track(t))
+        yield from self._search("tracks", query, limit, self._track)
 
     def search_people(self, query: str, limit: int = 10) -> Iterator[Entity]:
-        data = self._page(
-            "https://api-v2.soundcloud.com/search/users", q=query, limit=limit
-        )
-        for u in data["collection"]:
-            yield _user_dict_to_entity(_sc_user_to_dict(u))
+        yield from self._search("users", query, limit, lambda u: _user_dict_to_entity(
+            _sc_user_to_dict(u)))
 
     def search_sets(self, query: str, limit: int = 10) -> Iterator[Release]:
-        data = self._page(
-            "https://api-v2.soundcloud.com/search/playlists", q=query, limit=limit
-        )
-        for p in data["collection"]:
-            user = p.get("user") or {}
-            tracks_raw = p.get("tracks") or []
-            artist_url = user.get("permalink_url") or ""
-            tracks_parsed = [
-                self._parse_track(t, artist_url=artist_url)
-                for t in tracks_raw if t.get("title")
-            ]
-            created = p.get("display_date") or p.get("created_at") or ""
-            yield _set_dict_to_release({
-                "title": p.get("title") or "",
-                "url": p.get("permalink_url") or "",
-                "artist": user.get("username") or "",
-                "artist_url": artist_url,
-                "image": p.get("artwork_url") or user.get("avatar_url") or "",
-                "playlist_id": p.get("id"),
-                "user_id": user.get("id"),
-                "permalink": p.get("permalink") or "",
-                "content_genres": _build_genres(p.get("genre"), p.get("tag_list")),
-                "license": _map_license(p.get("license")),
-                "release_date": created[:10] if len(created) >= 10 else None,
-                "tracks": tracks_parsed,
-            })
+        yield from self._search("playlists", query, limit, self._set)
+
+    def _set(self, p: dict) -> Release:
+        user = p.get("user") or {}
+        artist_url = user.get("permalink_url") or ""
+
+        def listed(t):
+            if not t.get("title"):
+                return None
+            parsed = self._parse_track(t, artist_url=artist_url)
+            _track_dict_to_release(parsed)  # a bad track is left out, not the set
+            return parsed
+
+        return _set_dict_to_release({
+            "title": p.get("title") or "",
+            "url": p.get("permalink_url") or "",
+            "artist": user.get("username") or "",
+            "artist_url": artist_url,
+            "image": p.get("artwork_url") or user.get("avatar_url") or "",
+            "playlist_id": p.get("id"),
+            "user_id": user.get("id"),
+            "permalink": p.get("permalink") or "",
+            "content_genres": _build_genres(p.get("genre"), p.get("tag_list")),
+            "license": _map_license(p.get("license")),
+            "release_date": _release_date(p.get("display_date") or p.get("created_at")),
+            "tracks": list(_Items("SoundCloud set").each(p.get("tracks") or [], listed)),
+        })
 
     def get_tracks(self, url: str, limit: int = 200) -> Iterator[Release]:
-        resource = self._resolve(url)
-        kind = resource.get("kind")
-        collected = 0
+        what = _clean(f"SoundCloud tracks of {url.split('?')[0]}")
+        with _reading(what):
+            resource = self._resolve(url)
+            kind = _kind(resource, url)
+            if kind == "user":
+                user_id = self._id_of(resource, url)
+                artist_url = resource.get("permalink_url") or url
+                yield from self._list(
+                    what, f"https://api-v2.soundcloud.com/users/{user_id}/tracks",
+                    limit, 50, lambda t: self._track(t, artist_url))
+            elif kind == "playlist":
+                yield from self._set_tracks(what, resource, url, limit)
+            else:
+                log.debug("get_tracks: unexpected resource kind %r for %s", kind, _clean(url))
 
-        if kind == "user":
-            user_id = resource["id"]
-            artist_url = resource.get("permalink_url") or url
-            next_href = f"https://api-v2.soundcloud.com/users/{user_id}/tracks"
-            while next_href and collected < limit:
-                page_size = min(50, limit - collected)
-                page = self._page(next_href, limit=page_size, linked_partitioning=1)
-                for t in page["collection"]:
-                    if collected >= limit:
-                        return
-                    yield _track_dict_to_release(self._parse_track(t, artist_url=artist_url))
-                    collected += 1
-                next_href = page.get("next_href")
-
-        elif kind == "playlist":
-            artist_url = (resource.get("user") or {}).get("permalink_url") or ""
-            tracks = (resource.get("tracks") or [])[:limit]
-            # a long set names its later tracks by id only
-            ids = [str(t["id"]) for t in tracks if not t.get("title") and t.get("id")]
-            full = {}
-            for start in range(0, len(ids), 50):
-                for t in self._call("https://api-v2.soundcloud.com/tracks",
-                                    ids=",".join(ids[start:start + 50])):
+    def _set_tracks(self, what: str, resource: dict, url: str,
+                    limit: int) -> Iterator[Release]:
+        artist_url = (resource.get("user") or {}).get("permalink_url") or ""
+        tracks = resource.get("tracks")
+        if not isinstance(tracks, list):
+            raise UnreadableReply(f"{what}: the set has no list of tracks")
+        tracks = tracks[:limit]
+        items = _Items(what)
+        # a long set names its later tracks by id only
+        ids = [str(t["id"]) for t in tracks if isinstance(t, dict)
+               and not t.get("title") and isinstance(t.get("id"), int)]
+        full = {}
+        for start in range(0, len(ids), 50):
+            for number, t in enumerate(self._call("https://api-v2.soundcloud.com/tracks",
+                                                  ids=",".join(ids[start:start + 50]))):
+                if isinstance(t, dict) and isinstance(t.get("id"), int):
                     full[t["id"]] = t
-            tracks = [t if t.get("title") else full.get(t.get("id"), t) for t in tracks]
-            untitled = sum(1 for t in tracks if not t.get("title"))
-            if untitled:
-                log.warning("%d of %d tracks of %s have no data and are left out",
-                            untitled, len(tracks), _clean(url))
-            for t in tracks:
-                if not t.get("title"):
-                    continue
-                yield _track_dict_to_release(self._parse_track(t, artist_url=artist_url))
-                collected += 1
+                else:
+                    items.bad(t, number, TypeError("a track without an id"))
+        untitled = []
 
-        else:
-            log.debug("get_tracks: unexpected resource kind %r for %s", kind, _clean(url))
+        def listed(t):
+            if not t.get("title"):
+                t = full.get(t.get("id"), t)
+            if not t.get("title"):
+                untitled.append(t)
+                return None
+            return self._track(t, artist_url)
+
+        found = list(items.each(tracks, listed))
+        if untitled:
+            log.warning("%d of %d tracks of %s have no data and are left out",
+                        len(untitled), len(tracks), _clean(url))
+        yield from found
+        items.end()
 
     def resolve_stream(self, track_url: str, prefer: str = "progressive",
                        allow_restricted: bool = True) -> str:
@@ -878,12 +1001,17 @@ class SoundCloudAPI(SoundCloudBase):
         """
         if prefer not in _PREFER_VALUES:
             raise ValueError(f"prefer must be 'progressive' or 'hls'; got {prefer!r}")
-        resource = self._resolve_kind(track_url, "track")
         what = _clean(f"stream of {track_url.split('?')[0]}")
+        with _reading(what):
+            return self._stream(what, track_url, prefer, allow_restricted)
+
+    def _stream(self, what: str, track_url: str, prefer: str,
+                allow_restricted: bool) -> str:
+        resource = self._resolve_kind(track_url, "track")
         reason = restriction(resource)
         if reason and not allow_restricted:
             raise StreamRestricted(f"{what}: only a restricted stream ({reason})", reason)
-        transcodings = (resource.get("media") or {}).get("transcodings") or []
+        transcodings = _transcodings(resource)
         if not allow_restricted:
             transcodings = [t for t in transcodings if not _encrypted(t)]
         # Prefer the requested protocol, then the highest quality within it
@@ -894,8 +1022,8 @@ class SoundCloudAPI(SoundCloudBase):
             transcodings,
             key=lambda t: (
                 _encrypted(t),
-                0 if t.get("format", {}).get("protocol") == prefer else 1,
-                quality_rank.get((t.get("quality") or "").lower(), 9),
+                0 if (t.get("format") or {}).get("protocol") == prefer else 1,
+                quality_rank.get(str(t.get("quality") or "").lower(), 9),
             ),
         )
         failure = None
@@ -903,13 +1031,16 @@ class SoundCloudAPI(SoundCloudBase):
             stream_url = tc.get("url")
             if not stream_url:
                 continue
+            if not isinstance(stream_url, str):
+                failure = UnreadableReply(f"{what}: a transcoding has no address")
+                continue
             try:
                 reply = self._call(stream_url)
             except SoundCloudError as exc:  # another transcoding may work
                 failure = exc
                 continue
             result = reply.get("url")
-            if result:
+            if result and isinstance(result, str):
                 return _restricted(StreamURL(result),
                                    reason or ("encrypted" if _encrypted(tc) else ""), what)
             failure = UnreadableReply(f"{what}: the reply has no address")
@@ -919,66 +1050,49 @@ class SoundCloudAPI(SoundCloudBase):
 
     def resolve_user(self, profile_url: str) -> Entity:
         """Resolve a profile URL to an Entity via API v2."""
-        u = self._resolve_kind(profile_url, "user")
-        return _user_dict_to_entity(_sc_user_to_dict(u, artist_url=profile_url))
+        with _reading(_clean(f"SoundCloud user {profile_url.split('?')[0]}")):
+            u = self._resolve_kind(profile_url, "user")
+            return _user_dict_to_entity(_sc_user_to_dict(u, artist_url=profile_url))
 
     def resolve_track(self, track_url: str) -> Release:
         """Resolve a track URL to a Release via API v2."""
-        t = self._resolve_kind(track_url, "track")
-        return _track_dict_to_release(self._parse_track(t))
+        with _reading(_clean(f"SoundCloud track {track_url.split('?')[0]}")):
+            return self._track(self._resolve_kind(track_url, "track"))
+
+    def _people(self, profile_url: str, kind: str, limit: int) -> Iterator[Entity]:
+        what = _clean(f"SoundCloud {kind} of {profile_url.split('?')[0]}")
+        with _reading(what):
+            user_id = self._user_id(profile_url)
+            yield from self._list(
+                what, f"https://api-v2.soundcloud.com/users/{user_id}/{kind}", limit, 200,
+                lambda u: _user_dict_to_entity(_sc_user_to_dict(u)))
 
     def get_followers(self, profile_url: str, limit: int = 200) -> Iterator[Entity]:
         """Yield Entity objects for users who follow the given profile."""
-        user_id = self._user_id(profile_url)
-        next_href = f"https://api-v2.soundcloud.com/users/{user_id}/followers"
-        collected = 0
-        while next_href and collected < limit:
-            page = self._page(next_href, limit=min(200, limit - collected),
-                              linked_partitioning=1)
-            for u in page["collection"]:
-                if collected >= limit:
-                    return
-                yield _user_dict_to_entity(_sc_user_to_dict(u))
-                collected += 1
-            next_href = page.get("next_href")
+        yield from self._people(profile_url, "followers", limit)
 
     def get_following(self, profile_url: str, limit: int = 200) -> Iterator[Entity]:
         """Yield Entity objects for users that the given profile follows."""
-        user_id = self._user_id(profile_url)
-        next_href = f"https://api-v2.soundcloud.com/users/{user_id}/followings"
-        collected = 0
-        while next_href and collected < limit:
-            page = self._page(next_href, limit=min(200, limit - collected),
-                              linked_partitioning=1)
-            for u in page["collection"]:
-                if collected >= limit:
-                    return
-                yield _user_dict_to_entity(_sc_user_to_dict(u))
-                collected += 1
-            next_href = page.get("next_href")
+        yield from self._people(profile_url, "followings", limit)
 
     def get_reposts(self, profile_url: str, limit: int = 50) -> Iterator[Release]:
         """Yield Release objects for tracks reposted by the given profile."""
-        user_id = self._user_id(profile_url)
-        next_href = f"https://api-v2.soundcloud.com/stream/users/{user_id}/reposts"
-        collected, first = 0, True
-        while next_href and collected < limit:
+        what = _clean(f"SoundCloud reposts of {profile_url.split('?')[0]}")
+
+        def reposted(item):
+            track = item.get("track") or {}
+            if not track.get("title"):
+                return None
+            user = track.get("user") or {}
+            return self._track(track, user.get("permalink_url") or "")
+
+        with _reading(what):
+            user_id = self._user_id(profile_url)
             # SoundCloud's web client reads a missing list here as empty; on a
             # later page that would pass a cut list as complete
-            page = self._page(next_href, may_lack=first, limit=min(50, limit - collected),
-                              linked_partitioning=1)
-            first = False
-            for item in page["collection"]:
-                if collected >= limit:
-                    return
-                track = item.get("track") or {}
-                if not track.get("title"):
-                    continue
-                user = track.get("user") or {}
-                yield _track_dict_to_release(self._parse_track(track,
-                    artist_url=user.get("permalink_url") or ""))
-                collected += 1
-            next_href = page.get("next_href")
+            yield from self._list(
+                what, f"https://api-v2.soundcloud.com/stream/users/{user_id}/reposts",
+                limit, 50, reposted, may_lack=True)
 
     # -- crawl (social-graph BFS) --------------------------------------------
 
@@ -1164,10 +1278,12 @@ class SoundCloudAPI(SoundCloudBase):
                                 "cannot download; use SoundCloudYTDLP")
                         size += len(chunk)
                         f.write(chunk)
-                length = r.headers.get("Content-Length")
+                with _reading(what):
+                    length = r.headers.get("Content-Length")
+                    length = int(length) if length else None
                 # with a Content-Encoding the length counts the encoded bytes
-                if (length and not r.headers.get("Content-Encoding")
-                        and size != int(length)):
+                if (length is not None and not r.headers.get("Content-Encoding")
+                        and size != length):
                     raise Unavailable(f"{what}: cut after {size} of {length} bytes")
             part.replace(dest)
         except requests.RequestException as exc:  # the stream stopped
@@ -1269,65 +1385,36 @@ class SoundCloudHTML(SoundCloudBase):
         h, mins, s = (int(x or 0) for x in m.groups())
         return h * 3600 + mins * 60 + s
 
+    def _results(self, kind: str, query: str, limit: int, convert) -> Iterator:
+        what = _clean(f"SoundCloud page search {kind} {query.split('?')[0]}")
+        with _reading(what):
+            soup = self._get_soup(
+                f"https://soundcloud.com/search/{kind}?q=" + urllib.parse.quote(query))
+
+            def linked(h2):
+                a = h2.find("a")
+                return convert(a.get_text(strip=True), self._abs(a.get("href", ""))) if a else None
+
+            items = _Items(what)
+            yield from items.each(soup.find_all("h2")[:limit], linked)
+            items.end()
+
     def search_tracks(self, query: str, limit: int = 10) -> Iterator[Release]:
-        soup = self._get_soup(
-            "https://soundcloud.com/search/sounds?q=" + urllib.parse.quote(query)
-        )
-        for i, h2 in enumerate(soup.find_all("h2")):
-            if i >= limit:
-                break
-            a = h2.find("a")
-            if not a:
-                continue
-            yield _track_dict_to_release({
-                "title": a.get_text(strip=True),
-                "url": self._abs(a.get("href", "")),
-                "artist": "",
-                "artist_url": "",
-                "image": "",
-                "duration": None,
-                "track_id": None,
-                "user_id": None,
-            })
+        yield from self._results("sounds", query, limit, lambda title, url: (
+            _track_dict_to_release({
+                "title": title, "url": url, "artist": "", "artist_url": "", "image": "",
+                "duration": None, "track_id": None, "user_id": None})))
 
     def search_people(self, query: str, limit: int = 10) -> Iterator[Entity]:
-        soup = self._get_soup(
-            "https://soundcloud.com/search/people?q=" + urllib.parse.quote(query)
-        )
-        for i, h2 in enumerate(soup.find_all("h2")):
-            if i >= limit:
-                break
-            a = h2.find("a")
-            if not a:
-                continue
-            href = self._abs(a.get("href", ""))
-            yield _user_dict_to_entity({
-                "artist": a.get_text(strip=True),
-                "artist_url": href,
-                "image": "",
-                "user_id": None,
-            })
+        yield from self._results("people", query, limit, lambda name, url: (
+            _user_dict_to_entity({
+                "artist": name, "artist_url": url, "image": "", "user_id": None})))
 
     def search_sets(self, query: str, limit: int = 10) -> Iterator[Release]:
-        soup = self._get_soup(
-            "https://soundcloud.com/search/sets?q=" + urllib.parse.quote(query)
-        )
-        for i, h2 in enumerate(soup.find_all("h2")):
-            if i >= limit:
-                break
-            a = h2.find("a")
-            if not a:
-                continue
-            href = self._abs(a.get("href", ""))
-            yield _set_dict_to_release({
-                "title": a.get_text(strip=True),
-                "url": href,
-                "artist": "",
-                "artist_url": "",
-                "image": "",
-                "playlist_id": None,
-                "user_id": None,
-            })
+        yield from self._results("sets", query, limit, lambda title, url: (
+            _set_dict_to_release({
+                "title": title, "url": url, "artist": "", "artist_url": "", "image": "",
+                "playlist_id": None, "user_id": None})))
 
     def get_tracks(self, url: str, limit: int = 20) -> Iterator[Release]:
         """Scrape tracks from an artist or set page.
@@ -1336,46 +1423,44 @@ class SoundCloudHTML(SoundCloudBase):
         schema.org MusicRecording markup — no extra requests, no yt-dlp.
         Images are not available via HTML scraping (empty string).
         """
-        soup = self._get_soup(url)
-        collected = 0
-        for item in soup.find_all("article", itemprop="track"):
-            if collected >= limit:
-                break
-            try:
-                h2 = item.find("h2", itemprop="name")
-                if not h2:
-                    continue
-                links = h2.find_all("a")
-                if not links:
-                    continue
-                track_a = links[0]
-                track_href = self._abs(track_a.get("href", ""))
-                if track_href == url:
-                    continue
-                title = track_a.get_text(strip=True)
-                artist_name, artist_href = "", ""
-                if len(links) >= 2:
-                    artist_a = links[1]
-                    artist_name = artist_a.get_text(strip=True)
-                    artist_href = self._abs(artist_a.get("href", ""))
-                dur_meta = item.find("meta", itemprop="duration")
-                duration = self._parse_duration(
-                    dur_meta.get("content") if dur_meta else None
-                )
-                yield _track_dict_to_release({
-                    "title": title,
-                    "url": track_href,
-                    "artist": artist_name,
-                    "artist_url": artist_href,
-                    "image": "",
-                    "duration": duration,
-                    "track_id": None,
-                    "user_id": None,
-                })
+        what = _clean(f"SoundCloud page tracks of {url.split('?')[0]}")
+
+        def listed(item):
+            h2 = item.find("h2", itemprop="name")
+            links = h2.find_all("a") if h2 else []
+            if not links:
+                return None
+            track_href = self._abs(links[0].get("href", ""))
+            if track_href == url:
+                return None
+            artist_name, artist_href = "", ""
+            if len(links) >= 2:
+                artist_name = links[1].get_text(strip=True)
+                artist_href = self._abs(links[1].get("href", ""))
+            dur_meta = item.find("meta", itemprop="duration")
+            return _track_dict_to_release({
+                "title": links[0].get_text(strip=True),
+                "url": track_href,
+                "artist": artist_name,
+                "artist_url": artist_href,
+                "image": "",
+                "duration": self._parse_duration(
+                    dur_meta.get("content") if dur_meta else None),
+                "track_id": None,
+                "user_id": None,
+            })
+
+        with _reading(what):
+            soup = self._get_soup(url)
+            items, collected = _Items(what), 0
+            if limit <= 0:
+                return
+            for release in items.each(soup.find_all("article", itemprop="track"), listed):
+                yield release
                 collected += 1
-            except Exception as exc:
-                log.debug("HTML get_tracks parse error: %s", exc)
-                continue
+                if collected >= limit:
+                    return
+            items.end()
 
     def resolve_stream(self, track_url: str, prefer: str = "progressive",
                        allow_restricted: bool = True) -> str:
@@ -1391,6 +1476,10 @@ class SoundCloudHTML(SoundCloudBase):
 
     def resolve_user(self, profile_url: str) -> Entity:
         """Scrape display name and avatar from a profile page via Open Graph / JSON-LD."""
+        with _reading(_clean(f"SoundCloud page {profile_url.split('?')[0]}")):
+            return self._profile(profile_url)
+
+    def _profile(self, profile_url: str) -> Entity:
         import json as _json  # noqa: PLC0415
         soup = self._get_soup(profile_url)
         artist: str | None = None
@@ -1425,6 +1514,10 @@ class SoundCloudHTML(SoundCloudBase):
         :class:`SoundCloud` orchestrator fall through to the API v2 or
         yt-dlp backends.
         """
+        with _reading(_clean(f"SoundCloud page {track_url.split('?')[0]}")):
+            return self._page_track(track_url)
+
+    def _page_track(self, track_url: str) -> Release:
         meta = self.get_track_meta(track_url)
         if not meta:
             raise UnreadableReply(_clean(f"no track on the page {track_url.split('?')[0]}"))
@@ -1450,6 +1543,10 @@ class SoundCloudHTML(SoundCloudBase):
         Makes one extra HTTP request.  Use ``get_tracks()`` on an artist page
         for bulk metadata without extra requests.
         """
+        with _reading(_clean(f"SoundCloud page {track_url.split('?')[0]}")):
+            return self._meta(track_url)
+
+    def _meta(self, track_url: str) -> dict:
         import json as _json  # noqa: PLC0415
         soup = self._get_soup(track_url)
         image, artist = None, None
@@ -1549,11 +1646,18 @@ class SoundCloudYTDLP(SoundCloudBase):
         }
 
     def search_tracks(self, query: str, limit: int = 10) -> Iterator[Release]:
-        with self._ydl() as ydl:
-            info = _ydl_call(_clean(f"SoundCloud search {query}"), lambda: ydl.extract_info(
-                f"scsearch{limit}:{query}", download=False)) or {}
-        for entry in info.get("entries") or []:
-            yield _track_dict_to_release(self._entry_to_track(entry))
+        what = _clean(f"SoundCloud search {query}")
+        with _reading(what):
+            with self._ydl() as ydl:
+                info = _ydl_call(what, lambda: ydl.extract_info(
+                    f"scsearch{limit}:{query}", download=False)) or {}
+            yield from self._entries(what, info, "")
+
+    def _entries(self, what: str, info: dict, artist_url: str) -> Iterator[Release]:
+        items = _Items(what)
+        yield from items.each(info.get("entries") or [], lambda entry: _track_dict_to_release(
+            self._entry_to_track(entry, artist_url=artist_url)))
+        items.end()
 
     def search_people(self, query: str, limit: int = 10) -> Iterator[Entity]:
         # yt-dlp has no people search endpoint
@@ -1564,12 +1668,11 @@ class SoundCloudYTDLP(SoundCloudBase):
         return iter([])
 
     def get_tracks(self, url: str, limit: int = 200) -> Iterator[Release]:
-        with self._ydl({"playlistend": limit}) as ydl:
-            info = _ydl_call(_clean(f"tracks of {url.split('?')[0]}"),
-                             lambda: ydl.extract_info(url, download=False)) or {}
-        artist_url = url if "/sets/" not in url else ""
-        for entry in info.get("entries") or []:
-            yield _track_dict_to_release(self._entry_to_track(entry, artist_url=artist_url))
+        what = _clean(f"tracks of {url.split('?')[0]}")
+        with _reading(what):
+            with self._ydl({"playlistend": limit}) as ydl:
+                info = _ydl_call(what, lambda: ydl.extract_info(url, download=False)) or {}
+            yield from self._entries(what, info, url if "/sets/" not in url else "")
 
     def resolve_stream(self, track_url: str, prefer: str = "progressive",
                        allow_restricted: bool = True) -> str:
@@ -1578,6 +1681,11 @@ class SoundCloudYTDLP(SoundCloudBase):
             raise ValueError(f"prefer must be 'progressive' or 'hls'; got {prefer!r}")
         yt_dlp = _ydl_import()
         what = _clean(f"stream of {track_url.split('?')[0]}")
+        with _reading(what):
+            return self._stream(yt_dlp, what, track_url, prefer, allow_restricted)
+
+    def _stream(self, yt_dlp, what: str, track_url: str, prefer: str,
+                allow_restricted: bool) -> str:
         with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True}) as ydl:
             info = _ydl_call(what, lambda: ydl.extract_info(track_url, download=False)) or {}
         formats = info.get("formats") or []
@@ -1590,6 +1698,8 @@ class SoundCloudYTDLP(SoundCloudBase):
         # fall back to any format if preferred protocol not found
         chosen = next((f for f in reversed(formats) if f.get("protocol") == target_protocol),
                       formats[-1] if formats else info)
+        if chosen.get("url") and not isinstance(chosen["url"], str):
+            raise UnreadableReply(f"{what}: the stream address is not text")
         if not chosen.get("url"):
             raise NotFound(f"{what}: the track has no stream")
         preview = "preview" in str(chosen.get("format_id") or "")
@@ -1597,6 +1707,10 @@ class SoundCloudYTDLP(SoundCloudBase):
 
     def resolve_user(self, profile_url: str) -> Entity:
         """Resolve user metadata via yt-dlp channel extraction."""
+        with _reading(_clean(f"profile {profile_url.split('?')[0]}")):
+            return self._profile(profile_url)
+
+    def _profile(self, profile_url: str) -> Entity:
         yt_dlp = _ydl_import()
         what = _clean(f"profile {profile_url.split('?')[0]}")
         with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True,
@@ -1619,6 +1733,10 @@ class SoundCloudYTDLP(SoundCloudBase):
         full metadata pull. The ``track_id`` is what SoundCloud's HTML
         encodes via ``soundcloud:tracks:<id>``.
         """
+        with _reading(_clean(f"track {track_url.split('?')[0]}")):
+            return self._track(track_url)
+
+    def _track(self, track_url: str) -> Release:
         yt_dlp = _ydl_import()
         with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True}) as ydl:
             info = _ydl_call(_clean(f"track {track_url.split('?')[0]}"),
