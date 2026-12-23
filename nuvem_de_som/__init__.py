@@ -961,11 +961,13 @@ class SoundCloudAPI(SoundCloudBase):
         """Yield Release objects for tracks reposted by the given profile."""
         user_id = self._user_id(profile_url)
         next_href = f"https://api-v2.soundcloud.com/stream/users/{user_id}/reposts"
-        collected = 0
+        collected, first = 0, True
         while next_href and collected < limit:
-            # SoundCloud's web client reads a missing list here as empty
-            page = self._page(next_href, may_lack=True, limit=min(50, limit - collected),
+            # SoundCloud's web client reads a missing list here as empty; on a
+            # later page that would pass a cut list as complete
+            page = self._page(next_href, may_lack=first, limit=min(50, limit - collected),
                               linked_partitioning=1)
+            first = False
             for item in page["collection"]:
                 if collected >= limit:
                     return

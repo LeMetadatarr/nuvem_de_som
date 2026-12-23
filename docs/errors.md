@@ -90,7 +90,8 @@ followers, following and reposts ended early or empty.
 | API call: the reply is `null` or a list | `AttributeError`, or empty | `UnreadableReply` |
 | `search_*`: nothing found | empty | empty |
 | API search, `get_tracks` of a user, followers, following: reply without a `collection` list | empty, or ended early | `UnreadableReply`, after the items of the earlier pages |
-| `get_reposts`: `collection` is missing or `null` | empty | empty, with a warning |
+| `get_reposts`, first page: `collection` is missing or `null` | empty | empty, with a warning |
+| `get_reposts`, later page: `collection` is missing or `null` | ended early | `UnreadableReply`, after the items of the earlier pages |
 | `get_reposts`: `collection` is not a list | error, or empty | `UnreadableReply` |
 | `download_track` (API): no stream | `RuntimeError` | `NotFound` |
 | `download_track` (API): HLS | `RuntimeError` | `UnreadableReply` |

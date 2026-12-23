@@ -490,3 +490,18 @@ def test_reposts_of_a_value_that_is_not_a_list_are_unreadable():
 
     with pytest.raises(nds.UnreadableReply):
         list(api(reply).get_reposts("https://soundcloud.com/a"))
+
+
+def test_a_later_page_of_reposts_without_a_list_is_unreadable():
+    def reply(url):
+        if url == RESOLVE:
+            return 200, {"kind": "user", "id": 1}
+        if url.endswith("/page2"):
+            return 200, {}
+        return 200, {"collection": [{"track": {"title": "t", "permalink_url": "https://soundcloud.com/a/t"}}],
+                     "next_href": "https://api-v2.soundcloud.com/page2"}
+
+    items = api(reply).get_reposts("https://soundcloud.com/a")
+    assert next(items).uri == "https://soundcloud.com/a/t"
+    with pytest.raises(nds.UnreadableReply):
+        next(items)
