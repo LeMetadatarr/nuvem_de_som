@@ -383,3 +383,60 @@ def test_a_saved_path_keeps_its_restriction_when_copied(tmp_path):
     for other in (copy.copy(saved), copy.deepcopy(saved),
                   pickle.loads(pickle.dumps(saved))):
         assert (other, other.restriction) == (saved, "preview")
+
+
+PRIVATE = "https://soundcloud.com/a/demo/s-Dummy123"
+
+
+class Saved:
+    status_code, headers = 200, {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        pass
+
+    def iter_content(self, chunk_size):
+        return [b"abc"]
+
+
+def save(monkeypatch, tmp_path, url, resource):
+    sc = api_of(Session(lambda u: resource))
+    monkeypatch.setattr(sc, "resolve_stream",
+                        lambda *a, **kw: nds.StreamURL("https://cdn.example/x"))
+    monkeypatch.setattr(nds.requests, "get", lambda u, **kw: Saved())
+    return sc.download_track(url, output_dir=str(tmp_path))
+
+
+@pytest.mark.parametrize("resource", [(200, {"id": 7}), (200, {}), (404, {})])
+def test_the_file_of_a_private_track_has_no_token(monkeypatch, tmp_path, caplog, resource):
+    other = PRIVATE.replace("/a/", "/b/")
+    with caplog.at_level("DEBUG", logger="nuvem_de_som"):
+        path = save(monkeypatch, tmp_path, PRIVATE, resource)
+    assert path.name.startswith("demo") and path.suffix == ".mp3"
+    assert "Dummy123" not in path.name + caplog.text
+    if resource != (200, {"id": 7}):  # one id is one track
+        assert save(monkeypatch, tmp_path, other, resource).name != path.name
+
+
+def test_a_private_track_is_named_by_its_id(monkeypatch, tmp_path):
+    assert save(monkeypatch, tmp_path, PRIVATE, (200, {"id": 7})).name == "demo-7.mp3"
+
+
+def test_a_ytdlp_search_error_has_no_token(monkeypatch):
+    sc = ytdlp(monkeypatch, Exception("HTTP Error 503"))
+    with pytest.raises(nds.Unavailable) as exc:
+        list(sc.search_tracks(PRIVATE + "?si=dummy"))
+    assert "Dummy123" not in printed(exc.value)
+
+
+@pytest.mark.parametrize("body", [None, [], "text"])
+@pytest.mark.parametrize("call", [
+    lambda sc: sc.resolve_track("https://soundcloud.com/a/b"),
+    lambda sc: list(sc.search_tracks("q")),
+    lambda sc: list(sc.get_followers("https://soundcloud.com/a")),
+])
+def test_a_reply_of_another_shape_is_unreadable(call, body):
+    with pytest.raises(nds.UnreadableReply):
+        call(api(lambda url: (200, body)))

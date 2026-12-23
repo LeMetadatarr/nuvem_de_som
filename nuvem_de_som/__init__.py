@@ -58,6 +58,7 @@ People/user methods return ``mediavocab.Entity`` objects::
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import sys
@@ -701,9 +702,16 @@ class SoundCloudAPI(SoundCloudBase):
                 log.debug("%s, refreshing client_id", exc)
                 _invalidate_client_id()
         try:
-            return resp.json()
+            data = resp.json()
         except ValueError as exc:
             cause = _cause(exc)
+        else:
+            # /tracks?ids= is the one endpoint that answers with a list
+            wanted = ((list, type(None)) if urllib.parse.urlsplit(endpoint).path == "/tracks"
+                      else dict)
+            if isinstance(data, wanted):
+                return data
+            raise UnreadableReply(f"{what}: the reply has an unknown layout")
         raise UnreadableReply(f"{what}: the reply is not JSON") from cause
 
     def _resolve(self, url: str) -> dict:
@@ -886,7 +894,7 @@ class SoundCloudAPI(SoundCloudBase):
             except SoundCloudError as exc:  # another transcoding may work
                 failure = exc
                 continue
-            result = reply.get("url") if isinstance(reply, dict) else None
+            result = reply.get("url")
             if result:
                 return _restricted(StreamURL(result),
                                    reason or ("encrypted" if _encrypted(tc) else ""), what)
@@ -1091,17 +1099,25 @@ class SoundCloudAPI(SoundCloudBase):
         what = _clean(f"download of {track_url.split('?')[0]}")
 
         # Fetch metadata for a proper filename
+        page = track_url.split("?")[0].rstrip("/")
+        slug = _clean(page).rstrip("/").split("/")[-1] or "track"
+        private = _clean(page) != page  # the token is not a part of the name
         try:
             resource = self._call("https://api-v2.soundcloud.com/resolve",
                                   url=track_url)
-            title = resource.get("title") or track_url.rstrip("/").split("/")[-1]
+            title = resource.get("title") or (
+                f"{slug}-{resource['id']}" if private and resource.get("id") else
+                f"{slug}-{hashlib.sha1(page.encode()).hexdigest()[:8]}" if private
+                else slug)
             artist = (resource.get("user") or {}).get("username") or ""
             if artist and not title.lower().startswith(artist.lower()):
                 fname = f"{artist} - {title}.mp3"
             else:
                 fname = f"{title}.mp3"
         except Exception:
-            fname = track_url.rstrip("/").split("/")[-1] + ".mp3"
+            # no id: a digest of the address keeps two private tracks apart
+            digest = f"-{hashlib.sha1(page.encode()).hexdigest()[:8]}" if private else ""
+            fname = f"{slug}{digest}.mp3"
 
         fname = self._safe_filename(fname)
         out = Path(output_dir).expanduser()
@@ -1517,7 +1533,7 @@ class SoundCloudYTDLP(SoundCloudBase):
 
     def search_tracks(self, query: str, limit: int = 10) -> Iterator[Release]:
         with self._ydl() as ydl:
-            info = _ydl_call(f"SoundCloud search {query}", lambda: ydl.extract_info(
+            info = _ydl_call(_clean(f"SoundCloud search {query}"), lambda: ydl.extract_info(
                 f"scsearch{limit}:{query}", download=False)) or {}
         for entry in info.get("entries") or []:
             yield _track_dict_to_release(self._entry_to_track(entry))

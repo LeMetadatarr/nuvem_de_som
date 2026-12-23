@@ -59,7 +59,10 @@ package is a subclass of `requests.RequestException` or `RuntimeError`.
 | no answer | `Unavailable`, `status` is `None` |
 | another 4xx, or a body that is not JSON | `UnreadableReply` |
 
-| Function | Version 0.8 | This version |
+In 0.8.0a1 to 0.8.2a1, `resolve_*` returned `None` on every failure, and
+followers, following and reposts ended early or empty.
+
+| Function | 0.8.3a1 | This version |
 |---|---|---|
 | API or HTML call, request fails | request error | a class from the table above |
 | API or HTML call, missing URL, not named below | `HTTPError` 404 | `NotFound` |
@@ -83,6 +86,8 @@ package is a subclass of `requests.RequestException` or `RuntimeError`.
 | `get_tracks`: URL of a track or an unknown kind | empty | empty |
 | `get_followers`, `get_following`, `get_reposts`: missing URL | empty | `NotFound` |
 | the same three: URL of a track or a set | used the wrong id | `NotFound` |
+| the same three: reply without `kind` | used the id, or empty | `UnreadableReply` |
+| API call: the reply is `null` or a list | `AttributeError`, or empty | `UnreadableReply` |
 | `search_*`: nothing found | empty | empty |
 | `download_track` (API): no stream | `RuntimeError` | `NotFound` |
 | `download_track` (API): HLS | `RuntimeError` | `UnreadableReply` |
