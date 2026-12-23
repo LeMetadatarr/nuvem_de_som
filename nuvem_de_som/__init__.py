@@ -247,7 +247,7 @@ def _reply_of(resp) -> requests.Response:
 def _wait(value) -> float | None:
     """A Retry-After header, as seconds or as a date, in seconds from now."""
     value = str(value or "")
-    if value.isdigit():
+    if value.isdecimal():
         return float(value)
     try:
         return max(0.0, parsedate_to_datetime(value).timestamp() - time.time())
@@ -470,7 +470,9 @@ def _get_client_id(session=None, timeout: float | None = None) -> str:
     global _CLIENT_ID
     with _CLIENT_ID_LOCK:
         if not _CLIENT_ID:
-            _CLIENT_ID = _fetch_client_id(session=session, timeout=timeout)
+            # a timeout is passed on only when set: a patch may not take one
+            limit = {} if timeout is None else {"timeout": timeout}
+            _CLIENT_ID = _fetch_client_id(session=session, **limit)
         return _CLIENT_ID
 
 
@@ -867,6 +869,8 @@ class SoundCloudAPI(SoundCloudBase):
     for browser impersonation).  Defaults to :func:`transport.default_session`.
     """
 
+    timeout = None  # a subclass may not call __init__
+
     def __init__(self, session=None, timeout: float | None = None):
         """*timeout* is the limit in seconds of each request; the default is 10,
         and 60 for a download."""
@@ -879,7 +883,8 @@ class SoundCloudAPI(SoundCloudBase):
         item = str(item).split("?")[0]
         what = _clean(f"SoundCloud {urllib.parse.urlsplit(endpoint).path} {item}".strip())
         for attempt in range(2):
-            cid = _get_client_id(session=self.session, timeout=self.timeout)
+            limit = {} if self.timeout is None else {"timeout": self.timeout}
+            cid = _get_client_id(session=self.session, **limit)
             try:
                 resp = _get(
                     self.session, endpoint, what,
@@ -1491,6 +1496,8 @@ class SoundCloudHTML(SoundCloudBase):
     for browser impersonation).  Defaults to :func:`transport.default_session`.
     """
 
+    timeout = None  # a subclass may not call __init__
+
     def __init__(self, session=None, timeout: float | None = None):
         """*timeout* is the limit in seconds of each request; the default is 10."""
         self.session = session if session is not None else default_session()
@@ -1755,6 +1762,8 @@ class SoundCloudYTDLP(SoundCloudBase):
     Requires ``pip install nuvem_de_som[yt-dlp]``.
     """
 
+    _limit: dict = {}  # a subclass may not call __init__
+
     def __init__(self, timeout: float | None = None):
         """*timeout* is the socket limit of yt-dlp in seconds; yt-dlp has its
         own default."""
@@ -2005,10 +2014,11 @@ class SoundCloud(SoundCloudBase):
     def __init__(self, session=None, timeout: float | None = None):
         """*timeout* is the limit in seconds of each request of every backend."""
         self.session = session if session is not None else default_session()
+        limit = {} if timeout is None else {"timeout": timeout}
         self._chain: list[SoundCloudBase] = [
-            SoundCloudAPI(session=self.session, timeout=timeout),
-            SoundCloudYTDLP(timeout=timeout),
-            SoundCloudHTML(session=self.session, timeout=timeout),
+            SoundCloudAPI(session=self.session, **limit),
+            SoundCloudYTDLP(**limit),
+            SoundCloudHTML(session=self.session, **limit),
         ]
 
     def _try_each(self, method: str, *args, **kwargs) -> Iterator[dict]:

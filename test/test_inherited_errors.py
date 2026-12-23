@@ -260,3 +260,38 @@ def test_an_error_of_another_family_can_be_copied(cause):
     for one in (error, copy.copy(error), copy.deepcopy(error), pickle.loads(pickle.dumps(error))):
         assert isinstance(one, nds.Unavailable) and isinstance(one, type(cause))
         assert (one.errno, getattr(one, "code", None)) == (cause.errno, getattr(cause, "code", None))
+
+
+def test_a_method_without_timeout_still_works(monkeypatch):
+    monkeypatch.setattr(nds, "_CLIENT_ID", None)
+    monkeypatch.setattr(nds, "_fetch_client_id", lambda session=None: "a" * 32)
+
+    class Own(nds.SoundCloudAPI):
+        def __init__(self, session=None):  # no timeout, no super().__init__
+            self.session = session
+
+    class Chain(nds.SoundCloud):
+        pass
+
+    monkeypatch.setattr(nds, "SoundCloudAPI", Own)
+    session = Session(body='{"collection": []}')
+    assert list(Chain(session=session)._chain[0].search_tracks("x")) == []
+    assert session.limits == [10]
+
+
+@pytest.mark.parametrize("status", [0, 200])
+def test_an_error_with_a_reply_below_400_is_no_answer(status):
+    class CurlError(requests.RequestException):  # as curl_cffi raises it
+        pass
+
+    reply = requests.Response()
+    reply.status_code = status
+    error = raised(lambda: nds.SoundCloudAPI(session=Session(CurlError("cut", response=reply)))
+                   .search_tracks("x"))
+    assert isinstance(error, nds.Unavailable)
+    assert (error.status, error.response) == (None, None)
+
+
+@pytest.mark.parametrize("value", ["²", "①"])
+def test_a_retry_after_that_is_no_decimal(value):
+    assert nds._wait(value) is None

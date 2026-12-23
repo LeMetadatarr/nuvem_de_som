@@ -17,7 +17,7 @@ RESOLVE = "https://api-v2.soundcloud.com/resolve"
 @pytest.fixture(autouse=True)
 def client_id(monkeypatch):
     monkeypatch.setattr(nds, "_CLIENT_ID", KEY)
-    monkeypatch.setattr(nds, "_fetch_client_id", lambda session=None, timeout=None: KEY)
+    monkeypatch.setattr(nds, "_fetch_client_id", lambda session=None: KEY)
 
 
 class Session:
