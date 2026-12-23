@@ -24,3 +24,30 @@ def test_the_html_backend_says_that_it_cannot_download(extra):
 
     result = CliRunner().invoke(cli.cli, ["--backend", "html", "download", "https://soundcloud.com/u/t", *extra])
     assert result.exit_code != 0 and "cannot download" in result.output
+
+
+def test_ytdlp_expands_the_home_folder(monkeypatch, tmp_path):
+    seen = {}
+
+    class YoutubeDL:
+        def __init__(self, opts):
+            seen.update(opts)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def download(self, urls):
+            pass
+
+        def extract_info(self, *args, **kwargs):
+            return None
+
+    monkeypatch.setitem(sys.modules, "yt_dlp", types.SimpleNamespace(YoutubeDL=YoutubeDL))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    nds.SoundCloudYTDLP().download_track("https://soundcloud.com/u/t", output_dir="~/music")
+    assert seen["outtmpl"].startswith(str(tmp_path / "music"))
+    assert not Path("~").exists()

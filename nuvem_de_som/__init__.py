@@ -1450,7 +1450,7 @@ class SoundCloudAPI(SoundCloudBase):
             fname = f"{slug}{digest}.mp3"
 
         fname = self._safe_filename(fname)
-        out = Path(output_dir)
+        out = Path(output_dir).expanduser()
         out.mkdir(parents=True, exist_ok=True)
         dest = out / fname
 
@@ -1987,7 +1987,7 @@ class SoundCloudYTDLP(SoundCloudBase):
                        verbose: bool, outtmpl_suffix: str,
                        allow_restricted: bool) -> list[Path]:
         yt_dlp = _ydl_import()
-        out = Path(output_dir)
+        out = Path(output_dir).expanduser()
         out.mkdir(parents=True, exist_ok=True)
         outtmpl = str(out / outtmpl_suffix)
         downloaded: list[Path] = []
