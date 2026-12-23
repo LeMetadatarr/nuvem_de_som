@@ -9,10 +9,11 @@ see: index.md
 
 ## Install
 
-The package needs Python 3.11 or later. Each release is a prerelease, so give `--prerelease=allow`.
+The package needs Python 3.11 or later. Give `--prerelease=allow`: without it you get 0.0.2, which is older than these pages.
 
 ```bash
 uv venv
+source .venv/bin/activate
 uv pip install --prerelease=allow nuvem_de_som
 ```
 

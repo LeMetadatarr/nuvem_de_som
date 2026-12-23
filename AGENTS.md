@@ -8,12 +8,12 @@ SoundCloud client: search, stream addresses, downloads. Track methods return `me
 uv venv
 uv pip install --prerelease=allow -e '.[test,cli]'
 .venv/bin/python -m pytest
-ruff check .
+uvx ruff check .
 ```
 
 - Tests run offline. `-m integration` is the live set, deselected by default.
-- `test/test_*_vcr.py` replays the cassettes in `test/cassettes/`. The nightly job runs them against the live site.
-- `tests_arrkit/` needs Python 3.12 and a clone of arrkit: `uv pip install --prerelease=allow ../arrkit -e '.[test]'`, then `pytest tests_arrkit`.
+- `test/test_*_vcr.py` replays the cassettes in `test/cassettes/`. The nightly job runs them against the live site. To record them again (live requests): `.venv/bin/python -m pytest --vcr-record=all test/test_*_vcr.py`.
+- `tests_arrkit/` needs Python 3.12 and a clone of arrkit: `uv pip install --prerelease=allow ../arrkit -e '.[test]'`, then `.venv/bin/python -m pytest tests_arrkit`.
 
 ## Layout
 

@@ -23,7 +23,7 @@ All four have `search_tracks`, `search_people`, `search_sets`, `get_tracks`, `re
 | `search_tracks` | full data, one page | title and address | what yt-dlp gives |
 | `search_people` | full data, one page | name and address | nothing |
 | `search_sets` | full data, one page | title and address | nothing |
-| `get_tracks` | artist or set, 200 at most by default | artist or set, 20 at most by default | artist or set, 200 at most by default |
+| `get_tracks` | artist or set, 200 at most by default | artist or set, 20 at most by default: title, address, artist, artist address and runtime | artist or set, 200 at most by default |
 | `resolve_stream` | yes | raises `NotImplementedError` | yes |
 | `download_track`, `download_tracks`, `download_playlist` | yes | no | yes |
 | `get_followers`, `get_following`, `get_reposts` | yes | no | no |

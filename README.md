@@ -8,6 +8,7 @@ Python 3.11 or later:
 
 ```bash
 uv venv
+source .venv/bin/activate
 uv pip install --prerelease=allow "nuvem_de_som[cli,yt-dlp]"
 ```
 

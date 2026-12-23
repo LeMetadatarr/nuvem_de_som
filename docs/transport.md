@@ -17,10 +17,10 @@ Give any object with a `get` method as `session=` to `SoundCloudAPI`, `SoundClou
 
 ## Caution: the Wayback Machine
 
-The session of row 2 asks the [Wayback Machine](https://web.archive.org) when a `GET` fails or gets a challenge page. The variable `NUVEM_WAYBACK_FALLBACK` does not turn this off.
+The session of row 2 asks the [Wayback Machine](https://web.archive.org) when a `GET` gets no answer or a block page. The variable `NUVEM_WAYBACK_FALLBACK` does not turn this off.
 
 - The address goes to web.archive.org. For an API call it holds the `client_id` and the address of the track or profile, with the token of a private link.
-- A warning in the log shows the same address.
+- A warning in the log shows that address. It masks values that look like a token, but the token of a private link stays visible.
 - The reply can be an old copy.
 
 To send requests to SoundCloud only, set `NUVEM_TRANSPORT=curl_cffi` or give a session:

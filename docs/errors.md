@@ -126,7 +126,7 @@ time for one solve and 30 seconds more, 90 seconds at the start. See
 | 404, 410 | `NotFound` |
 | 401, 403 | `AccessDenied` |
 | 401 or 403 with an HTML body | `Unavailable` with `status` |
-| 429, 5xx | `Unavailable` with `status` and `retry_after` (`None` for a date header) |
+| 429, 5xx | `Unavailable` with `status` and `retry_after` |
 | no answer | `Unavailable`, `status` is `None` |
 | another 4xx, or a body that is not JSON | `UnreadableReply` |
 

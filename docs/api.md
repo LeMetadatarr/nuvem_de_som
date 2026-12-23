@@ -40,7 +40,7 @@ for entity in sc.crawl(["https://soundcloud.com/noisia", "black metal"],
 
 A seed is a profile address, or a search text if it does not start with `http`. A search text gives the first result of `search_people`. `SoundCloudAPI.crawl` reads each profile, then up to `social_depth` followers and up to `social_depth` followed profiles, and puts them in the queue. It does not wait between requests.
 
-`max_artists=0` is no limit. `seen` is a set of profile addresses that the crawl changes: a profile that was read goes into it. Give the same set to a later call to leave these out. A profile that cannot be read is logged, stays out of `seen`, and the crawl raises `Unavailable` after the last profile. A profile that does not exist is left out.
+`max_artists=0` is no limit. `seen` is a set of profile addresses that the crawl changes: a profile that was read goes into it. Give the same set to a later call to leave these out. A profile that cannot be read is logged, stays out of `seen`, and the crawl raises `Unavailable` after the last profile. A profile that does not exist is left out, and it goes into `seen`.
 
 The `crawl` of the other classes follows no followers. A profile seed gives that profile. A search text gives up to `social_depth` results of the search.
 
@@ -58,7 +58,7 @@ python -m nuvem_de_som.dataset --out soundcloud.jsonl --limit 100 --seeds "black
 | `--delay` | 1.0 | seconds of pause after each row |
 | `--quiet` | off | no progress lines |
 
-One row is one `Entity`. `<out>.seen` holds the profiles that were read. It is written when the crawl ends, not when you stop it. `export_jsonl(path, *, seeds=None, max_artists=0, seen=None, delay=1.0, verbose=False)` of `nuvem_de_som.dataset` does the same and returns the number of rows.
+One row is one `Entity`. `<out>.seen` holds the profiles that were read. It is written when the crawl ends, not when you stop it. `export_jsonl(path, *, seeds=None, max_artists=0, seen=None, delay=1.0, verbose=False)` of `nuvem_de_som.dataset` does the same and returns the number of rows. It raises `Unavailable` after the crawl when a profile could not be read.
 
 ---
 [← Prev](converters.md) · [Home](index.md) · [Next →](errors.md)
