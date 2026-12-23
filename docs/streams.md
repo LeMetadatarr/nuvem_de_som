@@ -1,102 +1,60 @@
-# Streams and transcodings
+# Streams and downloads
+<!-- agent-hint
+covers: stream addresses, restricted tracks, saved files
+source: nuvem_de_som/__init__.py
+generated: no
+verify: python ../.github/scripts/check_examples.py
+see: index.md
+-->
 
-## resolve_stream
+These calls send requests to SoundCloud. An offline example is in the [quickstart](getting-started.md#without-requests).
 
-```python
-url = sc.resolve_stream(track_url, prefer="progressive")
-url = sc.resolve_stream(track_url, prefer="hls")
+## Stream address
+
+```py
+url = sc.resolve_stream(track_url)                    # progressive: one audio file
+url = sc.resolve_stream(track_url, prefer="hls")      # an m3u8 playlist
 ```
 
-`prefer` accepts only `"progressive"` or `"hls"`. Any other value raises a
-`ValueError`.
+`resolve_stream(track_url, prefer="progressive", allow_restricted=True)` returns a string. Another value of `prefer` raises `ValueError`. A track that does not exist or has no stream raises `NotFound`. See [Errors](errors.md).
 
-`resolve_stream` returns the direct audio URL as a string. It raises `NotFound`
-when the track does not exist or has no stream. See [Errors](errors.md).
+`SoundCloudAPI` takes the streams of the track in this order: not encrypted first, then the preferred protocol, then `hq` before `sq`. It asks for the address of each until one gives it. So `prefer="hls"` can give a progressive address.
 
-`SoundCloudAPI.download_track` writes a temporary file, checks its length and
-renames it. It raises `UnreadableReply` for an HLS stream; `SoundCloud` then
-tries yt-dlp, which can download HLS.
+`SoundCloudYTDLP` reads the formats of yt-dlp. `"progressive"` is the protocol `https` and `"hls"` is `m3u8_native`. With no format of that protocol, it takes the last format.
+
+`SoundCloudHTML.resolve_stream` raises `NotImplementedError`.
 
 ## Restricted streams
 
-Some tracks have no full, plain stream. `resolve_stream` returns the stream
-that SoundCloud gives, logs a warning, and names the cause in the
-`restriction` attribute of the returned string:
+Some tracks have no full, plain stream. `resolve_stream` returns the stream that SoundCloud gives, logs a warning, and names the cause in the `restriction` attribute of the string:
 
 | `restriction` | Cause |
-|---|---|
-| `""` | A full, plain stream |
+| :--- | :--- |
+| `""` | a full, plain stream |
 | `"preview"` | SoundCloud serves only a part of the track (Go+) |
 | `"blocked"` | SoundCloud does not serve the track to this caller |
-| `"encrypted"` | The stream needs a decryption key |
+| `"encrypted"` | the stream needs a decryption key |
 
-`download_track` saves the same stream. The `restriction` attribute of the
-returned path holds the same value.
+With `allow_restricted=False`, the call raises `StreamRestricted`, with the cause in `exc.reason`. `download_track`, `download_tracks` and `download_playlist` take the same argument.
 
-| Parameter | Type | Default | Description |
-|---|---|---|---|
-| `allow_restricted` | `bool` | `True` | `False` raises `StreamRestricted`, with the cause in `exc.reason` |
+`SoundCloudYTDLP.download_playlist(allow_restricted=False)` raises `Unavailable` for a track that has only a preview. With `SoundCloudYTDLP`, `restriction` is `""` or `"preview"`.
 
-`download_track`, `download_tracks` and `download_playlist` take the same
-parameter. `SoundCloudYTDLP.download_playlist(allow_restricted=False)` raises
-`Unavailable` for a track that has only a preview. With `SoundCloudYTDLP`, `restriction` is `""` or `"preview"`.
+A `Release` from `SoundCloudAPI` has the cause in `work.extra["restriction"]`. A full track has no such key.
 
-A `Release` from `SoundCloudAPI` has the cause in `work.extra["restriction"]`.
-A full track has no such key.
+## Downloads
 
-### SoundCloudAPI path
+```py
+path = sc.download_track(track_url, output_dir="music")
+paths = sc.download_playlist(artist_or_set_url, output_dir="music")
+```
 
-`SoundCloudAPI.resolve_stream`: `nuvem_de_som/__init__.py:660`
+`download_track` returns the path, with the `restriction` of its stream.
 
-1. Calls `GET /resolve?url=<track_url>` to get the track JSON.
-2. Reads `media.transcodings[]`, and sorts by preferred protocol first, then any.
-3. For each transcoding entry, calls `GET <transcoding.url>?client_id=<cid>`.
-4. Returns the `url` field from the first successful response.
+`SoundCloudAPI.download_track` saves the progressive stream. It writes a `.part` file, checks the length and renames it. The name is `Artist - Title.mp3`, or `Title.mp3` when the title starts with the artist. The name ends in `.mp3` also when the stream is not MP3. An HLS stream raises `UnreadableReply`; `SoundCloud` then tries yt-dlp.
 
-No yt-dlp is involved at any point.
+`SoundCloudAPI.download_playlist` saves all tracks into a folder with the name of the artist of the first track. `SoundCloudAPI.download_tracks` logs each failure, and raises the last one when all tracks failed.
 
-### SoundCloudYTDLP path
-
-`SoundCloudYTDLP.resolve_stream`: `nuvem_de_som/__init__.py:1330`
-
-Runs `yt_dlp.YoutubeDL.extract_info(track_url)` without downloading, then
-walks `info["formats"]` in reverse (highest quality last). It maps:
-
-- `prefer="progressive"` to `format.protocol == "https"`
-- `prefer="hls"` to `format.protocol == "m3u8_native"`
-
-It falls back to the last format entry, or to `info["url"]`, if no match is found.
-
-### SoundCloudHTML
-
-`resolve_stream` raises `NotImplementedError`. SoundCloud's signed stream
-URLs are not present in the page HTML.
+`SoundCloudYTDLP` keeps the format of the stream. The name is `Uploader - Title`, or `Uploader/Title` for a list. `download_track` returns `None` when yt-dlp saves no file. Give it a full path: it does not expand `~` in `output_dir`.
 
 ---
-
-## _parse_transcodings: codec and bitrate on Release
-
-`_parse_transcodings`: `nuvem_de_som/__init__.py:150`
-
-`SoundCloudAPI._parse_track` calls this on the `media.transcodings[]` array
-from the API. It returns `(codec, bitrate)`:
-
-1. Filters to `protocol == "progressive"` entries. If none exist, it uses all entries.
-2. Sorts by `quality`: `hq` (0) before `sq` (1) before anything else.
-3. Reads the best entry: `codec = format.mime_type` (for example `"audio/mpeg"`), and `bitrate = "256"` for `hq` or `"128"` for `sq`.
-
-These values populate `Release.codec`, `Release.bitrate`, and
-`Release.audio_channels` (`"stereo"` whenever a codec is known, `""` otherwise).
-
-## Progressive vs HLS
-
-| Type | `prefer=` | Format | Seekable | Notes |
-|---|---|---|---|---|
-| Progressive | `"progressive"` | MP3 / AAC direct URL | Yes | Default |
-| HLS | `"hls"` | `.m3u8` playlist | Player-dependent | Useful for live/DRM content |
-
-SoundCloud serves most tracks in both formats. Progressive is the default
-and works directly in any HTTP-capable media player.
-
----
-[← Backends reference](backends.md) · [Home](../README.md) · [mediavocab converters →](converters.md)
+[← Prev](backends.md) · [Home](index.md) · [Next →](converters.md)
