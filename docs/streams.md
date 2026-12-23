@@ -19,21 +19,29 @@ tries yt-dlp, which can download HLS.
 
 ## Restricted streams
 
-Some tracks have no full, plain stream. `resolve_stream` raises
-`StreamRestricted` for them, and `exc.reason` gives the cause:
+Some tracks have no full, plain stream. `resolve_stream` returns the stream
+that SoundCloud gives, logs a warning, and names the cause in the
+`restriction` attribute of the returned string:
 
-| `reason` | Cause |
+| `restriction` | Cause |
 |---|---|
+| `""` | A full, plain stream |
 | `"preview"` | SoundCloud serves only a part of the track (Go+) |
 | `"blocked"` | SoundCloud does not serve the track to this caller |
-| `"encrypted"` | All streams need a decryption key |
+| `"encrypted"` | The stream needs a decryption key |
+
+`download_track` saves the same stream. The `restriction` attribute of the
+returned path holds the same value.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `allow_restricted` | `bool` | `False` | Give the preview or encrypted URL |
+| `allow_restricted` | `bool` | `True` | `False` raises `StreamRestricted`, with the cause in `exc.reason` |
 
-A `Release` from `SoundCloudAPI` has the same value in
-`work.extra["restriction"]`. A full track has no such key.
+`download_track`, `download_tracks` and `download_playlist` take the same
+parameter. With `SoundCloudYTDLP`, `restriction` is `""` or `"preview"`.
+
+A `Release` from `SoundCloudAPI` has the cause in `work.extra["restriction"]`.
+A full track has no such key.
 
 ### SoundCloudAPI path
 

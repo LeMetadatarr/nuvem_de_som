@@ -57,8 +57,9 @@ url = sc.resolve_stream("...", prefer="hls")
 `SoundCloudHTML.resolve_stream()` raises `NotImplementedError`. Use
 `SoundCloudAPI` or `SoundCloudYTDLP` for stream access.
 
-A failed call raises `SoundCloudError`. A preview or an encrypted stream raises
-`StreamRestricted`. See [Errors](errors.md).
+A failed call raises `SoundCloudError`. See [Errors](errors.md). For a preview
+or an encrypted stream, `url.restriction` names the cause and a warning is
+logged. See [Streams](streams.md#restricted-streams).
 
 ## Download
 

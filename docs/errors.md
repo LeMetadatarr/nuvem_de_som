@@ -9,7 +9,7 @@ A failed call raises one of these classes. All of them are subclasses of
 | `NotFound` | SoundCloud answers that the item does not exist (404 or 410), `resolve_track` or `resolve_user` gets a URL of a different kind, or a track has no stream | |
 | `Unavailable` | No usable answer: time limit, connection, 429, 5xx, a block page, or a cut download | `status` (HTTP status or `None`), `retry_after` (seconds or `None`) |
 | `AccessDenied` | 401 or 403 that is not a block page | |
-| `StreamRestricted` | A subclass of `AccessDenied`: the track has no full, plain stream | `reason`: `"preview"`, `"blocked"` or `"encrypted"` |
+| `StreamRestricted` | A subclass of `AccessDenied`: the caller set `allow_restricted=False`, and the track has no full, plain stream | `reason`: `"preview"`, `"blocked"` or `"encrypted"` |
 | `UnreadableReply` | The reply has a layout that the library does not know | |
 
 ```python

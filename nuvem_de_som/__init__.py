@@ -325,6 +325,27 @@ def restriction(raw: dict) -> str:
     return ""
 
 
+class StreamURL(str):
+    """A stream address. ``restriction`` is ``""`` for a full, plain stream,
+    else ``"preview"``, ``"blocked"`` or ``"encrypted"``."""
+
+    restriction = ""
+
+
+class DownloadedTrack(type(Path())):
+    """The path of a saved track, with the ``restriction`` of its stream."""
+
+    restriction = ""
+
+
+def _restricted(result, reason: str, what: str):
+    """*result* with its restriction, and a warning when it has one."""
+    result.restriction = reason
+    if reason:
+        log.warning("%s: SoundCloud gives only a restricted stream (%s)", what, reason)
+    return result
+
+
 def _encrypted(transcoding: dict) -> bool:
     return "encrypted" in str((transcoding.get("format") or {}).get("protocol") or "")
 
@@ -533,7 +554,7 @@ class SoundCloudBase(ABC):
 
     @abstractmethod
     def resolve_stream(self, track_url: str, prefer: str = "progressive",
-                       allow_restricted: bool = False) -> str:
+                       allow_restricted: bool = True) -> str:
         """Resolve a SoundCloud track URL to a direct audio stream URL.
 
         Parameters
@@ -543,10 +564,12 @@ class SoundCloudBase(ABC):
         prefer:
             ``"progressive"`` (direct MP3/AAC, seekable) or ``"hls"`` (m3u8).
         allow_restricted:
-            Give a preview or an encrypted stream too.
+            ``False`` raises :class:`StreamRestricted` when there is only a
+            preview, a blocked or an encrypted stream. By default such a stream
+            is returned, its ``restriction`` names the cause, and a warning is
+            logged.
 
-        Raises :class:`NotFound` when the track or its stream does not exist, and
-        :class:`StreamRestricted` when there is only a restricted stream.
+        Raises :class:`NotFound` when the track or its stream does not exist.
         """
 
     @abstractmethod
@@ -794,7 +817,7 @@ class SoundCloudAPI(SoundCloudBase):
             log.debug("get_tracks: unexpected resource kind %r for %s", kind, _clean(url))
 
     def resolve_stream(self, track_url: str, prefer: str = "progressive",
-                       allow_restricted: bool = False) -> str:
+                       allow_restricted: bool = True) -> str:
         """Resolve track URL to a direct audio stream via transcodings — no yt-dlp.
 
         Parameters
@@ -802,7 +825,8 @@ class SoundCloudAPI(SoundCloudBase):
         prefer:
             ``"progressive"`` (direct MP3/AAC, seekable) or ``"hls"`` (m3u8).
         allow_restricted:
-            Give a preview or an encrypted stream too.
+            ``False`` raises :class:`StreamRestricted` when there is only a
+            restricted stream.
         """
         if prefer not in _PREFER_VALUES:
             raise ValueError(f"prefer must be 'progressive' or 'hls'; got {prefer!r}")
@@ -821,6 +845,7 @@ class SoundCloudAPI(SoundCloudBase):
         ordered = sorted(
             transcodings,
             key=lambda t: (
+                _encrypted(t),
                 0 if t.get("format", {}).get("protocol") == prefer else 1,
                 quality_rank.get((t.get("quality") or "").lower(), 9),
             ),
@@ -836,7 +861,8 @@ class SoundCloudAPI(SoundCloudBase):
                 failure = exc
                 continue
             if result:
-                return result
+                return _restricted(StreamURL(result),
+                                   reason or ("encrypted" if _encrypted(tc) else ""), what)
             failure = UnreadableReply(f"{what}: the reply has no address")
         if failure:
             raise failure
@@ -1010,7 +1036,8 @@ class SoundCloudAPI(SoundCloudBase):
         return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", s).strip()
 
     def download_track(self, track_url: str, output_dir: str = ".",
-                       verbose: bool = False) -> Path:
+                       verbose: bool = False,
+                       allow_restricted: bool = True) -> Path:
         """Download a single track via the API — no yt-dlp required.
 
         Resolves the progressive (direct MP3/AAC) stream URL and streams the
@@ -1027,12 +1054,16 @@ class SoundCloudAPI(SoundCloudBase):
             Log progress to debug.
 
         Returns the path of the saved file.
+        A preview is saved, with a warning, and the ``restriction`` of the
+        returned path names it. ``allow_restricted=False`` raises
+        :class:`StreamRestricted` instead.
+
         Raises :class:`NotFound` if there is no stream,
-        :class:`StreamRestricted` for a preview or an encrypted stream,
         :class:`UnreadableReply` for an HLS playlist, and :class:`Unavailable`
         if the download is cut.
         """
-        stream_url = self.resolve_stream(track_url, prefer="progressive")
+        stream_url = self.resolve_stream(track_url, prefer="progressive",
+                                         allow_restricted=allow_restricted)
         what = _clean(f"download of {track_url.split('?')[0]}")
 
         # Fetch metadata for a proper filename
@@ -1089,10 +1120,13 @@ class SoundCloudAPI(SoundCloudBase):
         if failure:
             raise Unavailable(f"{what}: the stream stopped") from failure
 
-        return dest
+        saved = DownloadedTrack(dest)
+        saved.restriction = stream_url.restriction  # resolve_stream warned
+        return saved
 
     def download_tracks(self, track_urls, output_dir: str = ".",
-                        verbose: bool = False) -> list[Path]:
+                        verbose: bool = False,
+                        allow_restricted: bool = True) -> list[Path]:
         """Download multiple tracks via the API.
 
         Returns a list of successfully downloaded file paths; failures are
@@ -1102,8 +1136,9 @@ class SoundCloudAPI(SoundCloudBase):
         failure = None
         for url in track_urls:
             try:
-                results.append(self.download_track(url, output_dir=output_dir,
-                                                   verbose=verbose))
+                results.append(self.download_track(
+                    url, output_dir=output_dir, verbose=verbose,
+                    allow_restricted=allow_restricted))
             except Exception as exc:
                 log.warning("download_track failed for %s: %s", _clean(url), exc)
                 failure = exc
@@ -1112,7 +1147,8 @@ class SoundCloudAPI(SoundCloudBase):
         return results
 
     def download_playlist(self, playlist_url: str, output_dir: str = ".",
-                          verbose: bool = False) -> list[Path]:
+                          verbose: bool = False,
+                          allow_restricted: bool = True) -> list[Path]:
         """Download every track in an artist page or set URL via the API.
 
         Tracks are saved into a sub-folder named after the artist inside
@@ -1125,7 +1161,8 @@ class SoundCloudAPI(SoundCloudBase):
         artist = (first_credits[0].entity.name if first_credits else None) or "SoundCloud"
         dest_dir = Path(output_dir).expanduser() / self._safe_filename(artist)
         return self.download_tracks(
-            (t.uri for t in tracks), output_dir=str(dest_dir), verbose=verbose
+            (t.uri for t in tracks), output_dir=str(dest_dir), verbose=verbose,
+            allow_restricted=allow_restricted,
         )
 
 
@@ -1284,7 +1321,7 @@ class SoundCloudHTML(SoundCloudBase):
                 continue
 
     def resolve_stream(self, track_url: str, prefer: str = "progressive",
-                       allow_restricted: bool = False) -> str:
+                       allow_restricted: bool = True) -> str:
         """Not supported by the HTML backend.
 
         SoundCloud stream URLs are signed and not available in page HTML.
@@ -1478,7 +1515,7 @@ class SoundCloudYTDLP(SoundCloudBase):
             yield _track_dict_to_release(self._entry_to_track(entry, artist_url=artist_url))
 
     def resolve_stream(self, track_url: str, prefer: str = "progressive",
-                       allow_restricted: bool = False) -> str:
+                       allow_restricted: bool = True) -> str:
         """Resolve stream URL via yt-dlp full extraction."""
         if prefer not in _PREFER_VALUES:
             raise ValueError(f"prefer must be 'progressive' or 'hls'; got {prefer!r}")
@@ -1493,14 +1530,13 @@ class SoundCloudYTDLP(SoundCloudBase):
                 raise StreamRestricted(f"{what}: only a preview", "preview")
             formats = full
         target_protocol = "https" if prefer == "progressive" else "m3u8_native"
-        for f in reversed(formats):
-            if f.get("protocol") == target_protocol:
-                return f["url"]
         # fall back to any format if preferred protocol not found
-        url = formats[-1]["url"] if formats else info.get("url")
-        if not url:
+        chosen = next((f for f in reversed(formats) if f.get("protocol") == target_protocol),
+                      formats[-1] if formats else info)
+        if not chosen.get("url"):
             raise NotFound(f"{what}: the track has no stream")
-        return url
+        preview = "preview" in str(chosen.get("format_id") or "")
+        return _restricted(StreamURL(chosen["url"]), "preview" if preview else "", what)
 
     def resolve_user(self, profile_url: str) -> Entity:
         """Resolve user metadata via yt-dlp channel extraction."""
@@ -1550,7 +1586,8 @@ class SoundCloudYTDLP(SoundCloudBase):
     # -- download ------------------------------------------------------------
 
     def _download_urls(self, urls: list[str], output_dir: str,
-                       verbose: bool, outtmpl_suffix: str) -> list[Path]:
+                       verbose: bool, outtmpl_suffix: str,
+                       allow_restricted: bool) -> list[Path]:
         yt_dlp = _ydl_import()
         out = Path(output_dir)
         out.mkdir(parents=True, exist_ok=True)
@@ -1560,45 +1597,58 @@ class SoundCloudYTDLP(SoundCloudBase):
         class _Hook:
             def __call__(self, d):
                 if d["status"] == "finished":
-                    downloaded.append(Path(d["filename"]))
+                    info = d.get("info_dict") or {}
+                    preview = "preview" in str(info.get("format_id") or "")
+                    downloaded.append(_restricted(
+                        DownloadedTrack(d["filename"]), "preview" if preview else "",
+                        _clean(f"download of {d['filename']}")))
 
         opts = {
             "quiet": not verbose,
             "outtmpl": outtmpl,
             "progress_hooks": [_Hook()],
         }
+        if not allow_restricted:
+            opts["format"] = "bestaudio[format_id!*=preview]/best[format_id!*=preview]"
         with yt_dlp.YoutubeDL(opts) as ydl:
             _ydl_call(_clean("download of " + " ".join(u.split("?")[0] for u in urls)),
                       lambda: ydl.download(urls))
         return downloaded
 
     def download_track(self, track_url: str, output_dir: str = ".",
-                       verbose: bool = False) -> Path | None:
+                       verbose: bool = False,
+                       allow_restricted: bool = True) -> Path | None:
         """Download a single track via yt-dlp in its native format.
 
         Returns the path of the downloaded file, or ``None`` on failure.
         """
+        if not allow_restricted:  # raises StreamRestricted for a preview only
+            self.resolve_stream(track_url, allow_restricted=False)
         files = self._download_urls(
             [track_url], output_dir, verbose,
             outtmpl_suffix="%(uploader)s - %(title)s.%(ext)s",
+            allow_restricted=allow_restricted,
         )
         return files[0] if files else None
 
     def download_tracks(self, track_urls, output_dir: str = ".",
-                        verbose: bool = False) -> list[Path]:
+                        verbose: bool = False,
+                        allow_restricted: bool = True) -> list[Path]:
         """Download multiple tracks via yt-dlp.
 
         Returns only paths of successfully downloaded files.
         """
         results = []
         for u in track_urls:
-            path = self.download_track(u, output_dir=output_dir, verbose=verbose)
+            path = self.download_track(u, output_dir=output_dir, verbose=verbose,
+                                       allow_restricted=allow_restricted)
             if path is not None:
                 results.append(path)
         return results
 
     def download_playlist(self, playlist_url: str, output_dir: str = ".",
-                          verbose: bool = False) -> list[Path]:
+                          verbose: bool = False,
+                          allow_restricted: bool = True) -> list[Path]:
         """Download every track in an artist page or set URL via yt-dlp.
 
         A sub-folder named after the artist is created automatically inside
@@ -1607,6 +1657,7 @@ class SoundCloudYTDLP(SoundCloudBase):
         return self._download_urls(
             [playlist_url], output_dir, verbose,
             outtmpl_suffix="%(uploader)s/%(title)s.%(ext)s",
+            allow_restricted=allow_restricted,
         )
 
 
@@ -1648,8 +1699,6 @@ class SoundCloud(SoundCloudBase):
             try:
                 results = list(getattr(b, method)(*args, **kwargs))
             except Exception as exc:
-                if isinstance(exc, NotFound) and method == "get_tracks":
-                    raise  # an answer, not a failure
                 log.debug("%s.%s failed, trying next backend: %s",
                           type(b).__name__, method, exc)
                 failure = failure or exc
@@ -1662,14 +1711,13 @@ class SoundCloud(SoundCloudBase):
             raise failure
 
     def _try_each_value(self, method: str, *args, **kwargs):
-        """The result of the first backend that answers. :class:`NotFound` and
-        :class:`StreamRestricted` are answers; the first failure is raised when
-        no backend answers."""
+        """The result of the first backend that has one; the first failure is
+        raised when none has. :class:`StreamRestricted` is an answer."""
         failure = None
         for b in self._chain:
             try:
                 return getattr(b, method)(*args, **kwargs)
-            except (NotFound, StreamRestricted):
+            except StreamRestricted:
                 raise
             except Exception as exc:
                 log.debug("%s.%s failed, trying next backend: %s",
@@ -1690,7 +1738,7 @@ class SoundCloud(SoundCloudBase):
         yield from self._try_each("get_tracks", url, limit=limit)
 
     def resolve_stream(self, track_url: str, prefer: str = "progressive",
-                       allow_restricted: bool = False) -> str:
+                       allow_restricted: bool = True) -> str:
         if prefer not in _PREFER_VALUES:
             raise ValueError(f"prefer must be 'progressive' or 'hls'; got {prefer!r}")
         return self._try_each_value("resolve_stream", track_url, prefer=prefer,
@@ -1719,7 +1767,8 @@ class SoundCloud(SoundCloudBase):
         raise RuntimeError("SoundCloudYTDLP backend not found in chain")
 
     def download_track(self, track_url: str, output_dir: str = ".",
-                       verbose: bool = False) -> Path | None:
+                       verbose: bool = False,
+                       allow_restricted: bool = True) -> Path | None:
         """Download a single track.
 
         Tries the API backend first (pure requests, no extra deps).  Falls back
@@ -1728,26 +1777,31 @@ class SoundCloud(SoundCloudBase):
         """
         try:
             return self._api.download_track(track_url, output_dir=output_dir,
-                                            verbose=verbose)
-        except (NotFound, StreamRestricted):
+                                            verbose=verbose,
+                                            allow_restricted=allow_restricted)
+        except StreamRestricted:
             raise
         except Exception as exc:
             log.debug("API download failed for %s (%s), trying yt-dlp", track_url, exc)
         return self._ytdlp.download_track(track_url, output_dir=output_dir,
-                                          verbose=verbose)
+                                          verbose=verbose,
+                                          allow_restricted=allow_restricted)
 
     def download_tracks(self, track_urls, output_dir: str = ".",
-                        verbose: bool = False) -> list[Path]:
+                        verbose: bool = False,
+                        allow_restricted: bool = True) -> list[Path]:
         """Download multiple tracks (API first, yt-dlp fallback per track)."""
         results = []
         for url in track_urls:
-            path = self.download_track(url, output_dir=output_dir, verbose=verbose)
+            path = self.download_track(url, output_dir=output_dir, verbose=verbose,
+                                       allow_restricted=allow_restricted)
             if path is not None:
                 results.append(path)
         return results
 
     def download_playlist(self, playlist_url: str, output_dir: str = ".",
-                          verbose: bool = False) -> list[Path]:
+                          verbose: bool = False,
+                          allow_restricted: bool = True) -> list[Path]:
         """Download every track in an artist page or set URL.
 
         Tries the API backend first (no yt-dlp required).  Falls back to
@@ -1755,10 +1809,12 @@ class SoundCloud(SoundCloudBase):
         """
         try:
             return self._api.download_playlist(playlist_url, output_dir=output_dir,
-                                               verbose=verbose)
-        except (NotFound, StreamRestricted):
+                                               verbose=verbose,
+                                               allow_restricted=allow_restricted)
+        except StreamRestricted:
             raise
         except Exception as exc:
             log.debug("API download_playlist failed (%s), trying yt-dlp", exc)
         return self._ytdlp.download_playlist(playlist_url, output_dir=output_dir,
-                                             verbose=verbose)
+                                             verbose=verbose,
+                                             allow_restricted=allow_restricted)

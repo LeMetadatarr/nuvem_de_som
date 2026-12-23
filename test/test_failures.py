@@ -181,7 +181,7 @@ class Stream:
 
 def download(tmp_path, stream):
     api = nds.SoundCloudAPI(session=answering(200, {"title": "t"}))
-    with patch.object(api, "resolve_stream", return_value="https://cdn.example/x"), \
+    with patch.object(api, "resolve_stream", return_value=nds.StreamURL("https://cdn.example/x")), \
             patch.object(nds.requests, "get", return_value=stream):
         return api.download_track(PROFILE, output_dir=str(tmp_path))
 

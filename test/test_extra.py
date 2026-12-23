@@ -12,7 +12,7 @@ import pytest
 import requests
 from bs4 import BeautifulSoup
 
-from nuvem_de_som import NotFound, UnreadableReply
+from nuvem_de_som import NotFound, StreamURL, UnreadableReply
 from nuvem_de_som import (
     SoundCloud,
     SoundCloudAPI,
@@ -540,7 +540,7 @@ class TestApiDownload:
         cm.status_code, cm.headers = 200, {}
 
         with patch("nuvem_de_som.requests.get", return_value=cm) as get:
-            with patch.object(sc, "resolve_stream", return_value="https://stream"):
+            with patch.object(sc, "resolve_stream", return_value=StreamURL("https://stream")):
                 with patch.object(sc, "_call",
                                   return_value={"title": "Song",
                                                 "user": {"username": "Artist"}}):
@@ -558,7 +558,7 @@ class TestApiDownload:
         cm.iter_content.return_value = [b"x"]
         cm.status_code, cm.headers = 200, {}
         with patch("nuvem_de_som.requests.get", return_value=cm):
-            with patch.object(sc, "resolve_stream", return_value="https://s"):
+            with patch.object(sc, "resolve_stream", return_value=StreamURL("https://s")):
                 with patch.object(sc, "_call", side_effect=RuntimeError):
                     p = sc.download_track("https://x/a/myslug",
                                           output_dir=str(tmp_path))
@@ -572,7 +572,7 @@ class TestApiDownload:
         cm.iter_content.return_value = [b"x"]
         cm.status_code, cm.headers = 200, {}
         with patch("nuvem_de_som.requests.get", return_value=cm):
-            with patch.object(sc, "resolve_stream", return_value="https://s"):
+            with patch.object(sc, "resolve_stream", return_value=StreamURL("https://s")):
                 with patch.object(sc, "_call",
                                   return_value={"title": "Artist - Song",
                                                 "user": {"username": "Artist"}}):

@@ -100,7 +100,7 @@ def test_a_reply_that_is_not_json_is_unreadable():
 def test_the_download_error_has_no_signed_query(monkeypatch, tmp_path):
     sc = nds.SoundCloudAPI(session=Session(lambda url: (404, {})))
     monkeypatch.setattr(sc, "resolve_stream", lambda *a, **kw:
-                        "https://cdn.example/x.mp3?Signature=dummysignature")
+                        nds.StreamURL("https://cdn.example/x.mp3?Signature=dummysignature"))
     cdn = Session(lambda url: requests.ConnectionError)
     monkeypatch.setattr(nds.requests, "get", cdn.get)
     with pytest.raises(Exception) as exc:
@@ -162,10 +162,14 @@ def stream_api(track):
     (stream_track(policy="BLOCK"), "blocked"),
     (stream_track(("ctr-encrypted-hls", "cbc-encrypted-hls")), "encrypted"),
 ])
-def test_a_restricted_stream_is_named_and_not_given(track, reason):
+def test_a_restricted_stream_is_given_with_its_name(track, reason, caplog):
+    url = stream_api(track).resolve_stream("https://soundcloud.com/a/b")
+    assert url.startswith("https://cdn.example/")
+    assert url.restriction == reason
+    assert f"only a restricted stream ({reason})" in caplog.text
     sc = stream_api(track)
     with pytest.raises(Exception) as exc:
-        sc.resolve_stream("https://soundcloud.com/a/b")
+        sc.resolve_stream("https://soundcloud.com/a/b", allow_restricted=False)
     assert type(exc.value).__name__ == "StreamRestricted"
     assert exc.value.reason == reason
     assert sc.session.calls == [RESOLVE]
@@ -173,16 +177,37 @@ def test_a_restricted_stream_is_named_and_not_given(track, reason):
     assert release.work.extra["restriction"] == reason
 
 
-def test_the_caller_can_ask_for_a_restricted_stream():
-    sc = stream_api(stream_track(snipped=True))
-    assert sc.resolve_stream("https://soundcloud.com/a/b", allow_restricted=True) \
-        == "https://cdn.example/progressive"
-
-
-def test_a_full_track_never_gives_the_encrypted_stream():
+def test_a_full_stream_comes_before_an_encrypted_one(caplog):
     sc = stream_api(stream_track(("ctr-encrypted-hls", "hls")))
-    assert sc.resolve_stream("https://soundcloud.com/a/b") == "https://cdn.example/hls"
+    url = sc.resolve_stream("https://soundcloud.com/a/b")
+    assert (url, url.restriction) == ("https://cdn.example/hls", "")
+    assert "restricted" not in caplog.text
     assert "restriction" not in sc.resolve_track("https://soundcloud.com/a/b").work.extra
+
+
+class Audio:
+    status_code, headers = 200, {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        pass
+
+    def iter_content(self, chunk_size):
+        return [b"abc"]
+
+
+def test_a_preview_is_saved_with_its_name(monkeypatch, tmp_path, caplog):
+    sc = stream_api(stream_track(snipped=True))
+    monkeypatch.setattr(nds.requests, "get", lambda url, **kw: Audio())
+    path = sc.download_track("https://soundcloud.com/a/b", output_dir=str(tmp_path))
+    assert (path.read_bytes(), path.restriction) == (b"abc", "preview")
+    assert "only a restricted stream (preview)" in caplog.text
+    with pytest.raises(Exception) as exc:
+        sc.download_track("https://soundcloud.com/a/b", output_dir=str(tmp_path),
+                          allow_restricted=False)
+    assert type(exc.value).__name__ == "StreamRestricted"
 
 
 def test_a_track_with_no_stream_is_not_found():
@@ -191,15 +216,14 @@ def test_a_track_with_no_stream_is_not_found():
     assert type(exc.value).__name__ == "NotFound"
 
 
-def test_the_orchestrator_does_not_ask_another_backend_after_not_found():
-    asked = []
+def test_the_orchestrator_asks_the_next_backend_after_not_found():
     sc = nds.SoundCloud(session=Session(lambda url: (404, {})))
-    sc._chain[1:] = [type("Other", (), {
-        "resolve_track": lambda self, url: asked.append(url)})()]
+    sc._chain[1:] = [type("Other", (), {"resolve_track": lambda self, url: "R"})()]
+    assert sc.resolve_track("https://soundcloud.com/a/b") == "R"
+    sc._chain[1:] = []
     with pytest.raises(Exception) as exc:
         sc.resolve_track("https://soundcloud.com/a/b")
     assert type(exc.value).__name__ == "NotFound"
-    assert asked == []
 
 
 def test_nds_download_prints_the_error(monkeypatch):
@@ -252,12 +276,13 @@ def test_a_ytdlp_failure_raises_the_library_error(monkeypatch, text, kind):
     assert KEY not in printed(exc.value)
 
 
-def test_ytdlp_does_not_give_a_preview_unasked(monkeypatch):
+def test_ytdlp_gives_a_preview_with_its_name(monkeypatch, caplog):
     sc = ytdlp(monkeypatch, {"formats": [
         {"format_id": "http_mp3_128_preview", "protocol": "https",
          "url": "https://cdn.example/preview"}]})
+    url = sc.resolve_stream("https://soundcloud.com/a/b")
+    assert (url, url.restriction) == ("https://cdn.example/preview", "preview")
+    assert "only a restricted stream (preview)" in caplog.text
     with pytest.raises(Exception) as exc:
-        sc.resolve_stream("https://soundcloud.com/a/b")
+        sc.resolve_stream("https://soundcloud.com/a/b", allow_restricted=False)
     assert type(exc.value).__name__ == "StreamRestricted"
-    assert sc.resolve_stream("https://soundcloud.com/a/b", allow_restricted=True) \
-        == "https://cdn.example/preview"

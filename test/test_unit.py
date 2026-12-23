@@ -338,7 +338,7 @@ class TestDownloadTracks:
         assert result == expected
         m.assert_called_once_with(
             "https://soundcloud.com/user/track",
-            output_dir=".", verbose=False,
+            output_dir=".", verbose=False, allow_restricted=True,
         )
 
     def test_api_backend_has_download_methods(self):
