@@ -89,6 +89,7 @@ followers, following and reposts ended early or empty.
 | the same three: reply without `kind` | used the id, or empty | `UnreadableReply` |
 | API call: the reply is `null` or a list | `AttributeError`, or empty | `UnreadableReply` |
 | `search_*`: nothing found | empty | empty |
+| API search, `get_tracks` of a user, followers, following, reposts: reply without a `collection` list | empty, or ended early | `UnreadableReply`, after the items of the earlier pages |
 | `download_track` (API): no stream | `RuntimeError` | `NotFound` |
 | `download_track` (API): HLS | `RuntimeError` | `UnreadableReply` |
 | `download_track` (API): short file or stopped stream | `RuntimeError` or request error | `Unavailable` |

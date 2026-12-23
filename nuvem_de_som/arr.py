@@ -450,8 +450,8 @@ class SoundCloud(Indexer):
             for term in terms:
                 found = []
                 for kind in kinds:
-                    data = api._call(f"{API}/search/{'playlists' if kind == 'sets' else 'tracks'}", q=term, limit=self.limit())
-                    for raw in data.get("collection") or []:
+                    data = api._page(f"{API}/search/{'playlists' if kind == 'sets' else 'tracks'}", q=term, limit=self.limit())
+                    for raw in data["collection"]:
                         r = self.album(raw) if kind == "sets" else self.track(raw)
                         if r:
                             found.append(r)
@@ -470,12 +470,12 @@ class SoundCloud(Indexer):
                     user = api._call(f"{API}/resolve", url=url)
                     if user.get("kind") != "user":
                         raise ValueError("not a profile address")
-                    page = api._call(f"{API}/users/{user['id']}/tracks", limit=self.limit(), linked_partitioning=1)
+                    page = api._page(f"{API}/users/{user['id']}/tracks", limit=self.limit(), linked_partitioning=1)
                 except Exception as e:
                     failed.append(f"{url}: {type(e).__name__}: {e}")
                     continue
                 read += 1
-                for raw in page.get("collection") or []:
+                for raw in page["collection"]:
                     r = self.track(raw, artist_url=user.get("permalink_url") or url) if date_of(raw) >= cutoff else None
                     if r:
                         out.append(r)
@@ -552,7 +552,7 @@ class SoundCloudClient(Direct):
         missing = [t["id"] for t in listed if stub(t)]
         for i in range(0, len(missing), SET_CHUNK):
             chunk = missing[i:i + SET_CHUNK]
-            for t in api._call(f"{API}/tracks", ids=",".join(str(x) for x in chunk)) or []:
+            for t in api._call(f"{API}/tracks", ids=",".join(str(x) for x in chunk)):
                 full[t["id"]] = t
         absent = [str(t["id"]) for t in listed if t["id"] not in full]
         if absent:

@@ -707,12 +707,19 @@ class SoundCloudAPI(SoundCloudBase):
             cause = _cause(exc)
         else:
             # /tracks?ids= is the one endpoint that answers with a list
-            wanted = ((list, type(None)) if urllib.parse.urlsplit(endpoint).path == "/tracks"
-                      else dict)
+            wanted = list if urllib.parse.urlsplit(endpoint).path == "/tracks" else dict
             if isinstance(data, wanted):
                 return data
             raise UnreadableReply(f"{what}: the reply has an unknown layout")
         raise UnreadableReply(f"{what}: the reply is not JSON") from cause
+
+    def _page(self, endpoint: str, **params) -> dict:
+        """A reply that has a ``collection`` list, which can be empty."""
+        data = self._call(endpoint, **params)
+        if not isinstance(data.get("collection"), list):
+            what = _clean(urllib.parse.urlsplit(endpoint).path.strip("/"))
+            raise UnreadableReply(f"{what}: the reply has no list of items")
+        return data
 
     def _resolve(self, url: str) -> dict:
         """The resource at *url*."""
@@ -766,24 +773,24 @@ class SoundCloudAPI(SoundCloudBase):
         }
 
     def search_tracks(self, query: str, limit: int = 10) -> Iterator[Release]:
-        data = self._call(
+        data = self._page(
             "https://api-v2.soundcloud.com/search/tracks", q=query, limit=limit
         )
-        for t in data.get("collection") or []:
+        for t in data["collection"]:
             yield _track_dict_to_release(self._parse_track(t))
 
     def search_people(self, query: str, limit: int = 10) -> Iterator[Entity]:
-        data = self._call(
+        data = self._page(
             "https://api-v2.soundcloud.com/search/users", q=query, limit=limit
         )
-        for u in data.get("collection") or []:
+        for u in data["collection"]:
             yield _user_dict_to_entity(_sc_user_to_dict(u))
 
     def search_sets(self, query: str, limit: int = 10) -> Iterator[Release]:
-        data = self._call(
+        data = self._page(
             "https://api-v2.soundcloud.com/search/playlists", q=query, limit=limit
         )
-        for p in data.get("collection") or []:
+        for p in data["collection"]:
             user = p.get("user") or {}
             tracks_raw = p.get("tracks") or []
             artist_url = user.get("permalink_url") or ""
@@ -818,8 +825,8 @@ class SoundCloudAPI(SoundCloudBase):
             next_href = f"https://api-v2.soundcloud.com/users/{user_id}/tracks"
             while next_href and collected < limit:
                 page_size = min(50, limit - collected)
-                page = self._call(next_href, limit=page_size, linked_partitioning=1)
-                for t in page.get("collection") or []:
+                page = self._page(next_href, limit=page_size, linked_partitioning=1)
+                for t in page["collection"]:
                     if collected >= limit:
                         return
                     yield _track_dict_to_release(self._parse_track(t, artist_url=artist_url))
@@ -919,9 +926,9 @@ class SoundCloudAPI(SoundCloudBase):
         next_href = f"https://api-v2.soundcloud.com/users/{user_id}/followers"
         collected = 0
         while next_href and collected < limit:
-            page = self._call(next_href, limit=min(200, limit - collected),
+            page = self._page(next_href, limit=min(200, limit - collected),
                               linked_partitioning=1)
-            for u in page.get("collection") or []:
+            for u in page["collection"]:
                 if collected >= limit:
                     return
                 yield _user_dict_to_entity(_sc_user_to_dict(u))
@@ -934,9 +941,9 @@ class SoundCloudAPI(SoundCloudBase):
         next_href = f"https://api-v2.soundcloud.com/users/{user_id}/followings"
         collected = 0
         while next_href and collected < limit:
-            page = self._call(next_href, limit=min(200, limit - collected),
+            page = self._page(next_href, limit=min(200, limit - collected),
                               linked_partitioning=1)
-            for u in page.get("collection") or []:
+            for u in page["collection"]:
                 if collected >= limit:
                     return
                 yield _user_dict_to_entity(_sc_user_to_dict(u))
@@ -949,9 +956,9 @@ class SoundCloudAPI(SoundCloudBase):
         next_href = f"https://api-v2.soundcloud.com/stream/users/{user_id}/reposts"
         collected = 0
         while next_href and collected < limit:
-            page = self._call(next_href, limit=min(50, limit - collected),
+            page = self._page(next_href, limit=min(50, limit - collected),
                               linked_partitioning=1)
-            for item in page.get("collection") or []:
+            for item in page["collection"]:
                 if collected >= limit:
                     return
                 track = item.get("track") or {}

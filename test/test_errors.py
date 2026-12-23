@@ -440,3 +440,36 @@ def test_a_ytdlp_search_error_has_no_token(monkeypatch):
 def test_a_reply_of_another_shape_is_unreadable(call, body):
     with pytest.raises(nds.UnreadableReply):
         call(api(lambda url: (200, body)))
+
+
+@pytest.mark.parametrize("body", [{}, {"collection": None}, {"collection": "x"}])
+@pytest.mark.parametrize("name", ["search_tracks", "search_people", "search_sets"])
+def test_a_search_reply_without_a_list_is_unreadable(name, body):
+    with pytest.raises(nds.UnreadableReply):
+        list(getattr(api(lambda url: (200, body)), name)("q"))
+
+
+@pytest.mark.parametrize("name", ["search_tracks", "search_people", "search_sets"])
+def test_an_empty_search_stays_empty(name):
+    assert list(getattr(api(lambda url: (200, {"collection": []})), name)("q")) == []
+
+
+def test_a_later_page_without_a_list_fails_after_the_earlier_items():
+    def reply(url):
+        if url == RESOLVE:
+            return 200, {"kind": "user", "id": 1}
+        if url.endswith("/page2"):
+            return 200, {}
+        return 200, {"collection": [{"username": "u", "permalink_url": "https://soundcloud.com/u"}],
+                     "next_href": "https://api-v2.soundcloud.com/page2"}
+
+    pages = api(reply).get_followers("https://soundcloud.com/a")
+    assert next(pages).extra["artist_url"] == "https://soundcloud.com/u"
+    with pytest.raises(nds.UnreadableReply):
+        next(pages)
+
+
+def test_the_orchestrator_asks_the_next_backend_for_a_search_without_a_list():
+    sc = nds.SoundCloud(session=Session(lambda url: (200, {})))
+    sc._chain[1:] = [type("Other", (), {"search_tracks": lambda self, q, limit=10: iter(["R"])})()]
+    assert list(sc.search_tracks("q")) == ["R"]
