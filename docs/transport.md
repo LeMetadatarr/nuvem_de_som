@@ -29,7 +29,7 @@ A short link, `on.soundcloud.com/...`, does not show where it leads. The client 
 
 Two settings send the address of a private link to the Wayback Machine, with a warning in the log:
 
-- `NUVEM_WAYBACK_FALLBACK=private`: after a failed live request, as for each other address.
+- `NUVEM_WAYBACK_FALLBACK=private`: after a failed live request, as for each other address. When the archive answers, the warning of `unblock_requests` shows the address with its token.
 - `NUVEM_TRANSPORT=wayback`: the mode reads copies only.
 
 `unblock_requests` itself refuses an address whose own query has `secret_token`, with each of the two settings.
