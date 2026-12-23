@@ -137,11 +137,28 @@ def test_a_failed_follower_is_tried_in_the_next_run(tmp_path):
     assert export(out, graph(False), [PROFILE]) == 1
 
 
-def test_the_seen_record_survives_a_stop(tmp_path):
-    with patch("time.sleep", side_effect=KeyboardInterrupt):
-        with pytest.raises(KeyboardInterrupt):
-            export(tmp_path / "out.jsonl", good, [PROFILE], delay=1)
-    assert (tmp_path / "out.jsonl.seen").read_text() == PROFILE + "\n"
+@pytest.mark.parametrize("stop_after", [1, 5, 11])
+def test_a_stopped_crawl_is_complete_after_the_next_run(tmp_path, stop_after):
+    out = tmp_path / "out.jsonl"
+    urls = [f"https://soundcloud.com/p{n}" for n in range(12)]
+
+    def chain(url, params):
+        """Each profile is followed by the next one."""
+        if url.endswith("/resolve"):
+            return 200, {**user(params["url"]), "id": urls.index(params["url"]) + 1}
+        if url.endswith("/followers"):
+            following = int(url.split("/")[-2])
+            return 200, {"collection": [user(u) for u in urls[following:following + 1]]}
+        return 200, {"collection": []}
+
+    pauses = [None] * (stop_after - 1) + [KeyboardInterrupt]
+    with patch("time.sleep", side_effect=pauses), pytest.raises(KeyboardInterrupt):
+        export(out, chain, urls[:1], delay=1)
+    assert len(out.read_text().splitlines()) == stop_after
+
+    export(out, chain, urls[:1])
+    rows = [json.loads(line) for line in out.read_text().splitlines()]
+    assert {row["extra"]["artist_url"] for row in rows} == set(urls)
 
 
 class Stream:

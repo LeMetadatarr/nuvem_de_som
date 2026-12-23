@@ -3,6 +3,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -32,12 +33,13 @@ def export_jsonl(
     delay: float = 1.0,
     verbose: bool = False,
 ) -> int:
-    import time
-
     """Crawl from *seeds* and append one row for each artist to *path*.
 
-    ``<path>.seen`` lists the profiles that were read. Raises ``RuntimeError``
-    after the crawl if a seed or a profile could not be read.
+    ``<path>.seen`` lists the profiles that were read. It is written when the
+    crawl ends, not when it is stopped: the profiles still to visit are not
+    saved, so the next run must start from the seeds again.
+    Raises ``RuntimeError`` after the crawl if a seed or a profile could not be
+    read.
     """
     path = Path(path)
     sidecar = Path(str(path) + ".seen")
@@ -66,9 +68,11 @@ def export_jsonl(
                     print(f"[soundcloud] {count} entities written", flush=True)
                 if delay > 0:
                     time.sleep(delay)
-        finally:
+        except RuntimeError:  # raised by crawl() after its last profile
             sidecar.write_text("\n".join(sorted(seen)) + "\n")
+            raise
 
+    sidecar.write_text("\n".join(sorted(seen)) + "\n")
     return count
 
 
