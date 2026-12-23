@@ -27,7 +27,7 @@ A release has arrkit's keys (`title`, `guid`, `url`, `info_url`, `size`, `publis
 
 `kind` is `download` when the client may fetch the release and `stream` when it may only be played; `downloadable` is the uploader's own flag, `streamable` SoundCloud's, and `refusal` says why a stream release is not a download. A track SoundCloud serves as a preview only (Go+, a snipped stream) is not listed at all, nor is a set that holds one among the tracks the answer describes. SoundCloud describes only the first tracks of a long set in a search answer, so a set is judged on those; the client judges every track when it grabs.
 
-RSS lists the tracks the profiles in `follow` uploaded within `rss_days`, newest first. A profile that cannot be read is skipped, and the feed fails only when no profile could be read; a readable profile with nothing new is not a failure. The library offers no tag or genre feed, so tags cannot be followed.
+RSS lists the tracks the profiles in `follow` uploaded within `rss_days`, newest first. A profile that cannot be read is skipped with a warning that names it, and the feed fails only when no profile could be read; a readable profile with nothing new is not a failure. The library offers no tag or genre feed, so tags cannot be followed.
 
 ## Download client
 

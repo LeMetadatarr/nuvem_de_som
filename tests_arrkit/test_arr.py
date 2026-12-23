@@ -108,7 +108,8 @@ class Site:
             found = next((x for x in self.tracks + self.sets + list(self.users.values()) if x.get("permalink_url") == q["url"]), None)
             return answer(body=found or {"kind": "x"})
         if u.path.startswith("/users/") and u.path.endswith("/tracks"):
-            return answer(body={"collection": self.profile_tracks.get(int(u.path.split("/")[2]), [])})
+            found = self.profile_tracks.get(int(u.path.split("/")[2]), [])
+            return answer(body={} if found is None else {"collection": found})
         if u.path == "/tracks":
             ids = [int(x) for x in q["ids"].split(",")]
             return answer(body=[t for t in self.tracks if t["id"] in ids])
@@ -328,6 +329,18 @@ class Feed(Base):
     def test_a_readable_profile_with_nothing_new_is_not_an_error_beside_an_unreadable_one(self):
         self.site.profile_tracks[7] = [track(2, "Old One", date=OLD)]
         self.assertEqual(self.indexer(follow=f"https://soundcloud.com/nobody, {self.profile}").rss(), [])
+
+    def test_rss_names_a_profile_that_it_leaves_out(self):
+        with self.assertLogs("nuvem_de_som", "WARNING") as logs:
+            self.indexer(follow=f"https://soundcloud.com/nobody?si=dummy, {self.profile}").rss()
+        self.assertIn("soundcloud.com/nobody", logs.output[0])
+        self.assertNotIn("dummy", logs.output[0])
+
+    def test_rss_of_a_profile_whose_reply_has_no_list_is_an_error(self):
+        self.site.profile_tracks[7] = None
+        with self.assertRaises(IndexerError) as cm:
+            self.indexer(follow=self.profile).rss()
+        self.assertIn("UnreadableReply", str(cm.exception))
 
     def test_rss_days_bounds_the_window(self):
         self.assertEqual(self.indexer(follow=self.profile, rss_days="100000").rss().__len__(), 3)
