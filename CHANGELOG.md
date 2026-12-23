@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.0a1](https://github.com/LeMetadatarr/nuvem_de_som/tree/1.0.0a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/0.8.3a1...1.0.0a1)
+
+**Breaking changes:**
+
+- feat!: raise library errors, keep each track's artist, name restricted streams [\#55](https://github.com/LeMetadatarr/nuvem_de_som/pull/55) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.8.3a1](https://github.com/LeMetadatarr/nuvem_de_som/tree/0.8.3a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/0.8.2a1...0.8.3a1)
