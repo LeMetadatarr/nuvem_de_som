@@ -39,8 +39,62 @@ A search returns an empty list when nothing matches. `get_tracks`,
 `get_followers`, `get_following` and `get_reposts` raise `NotFound` when the
 URL does not exist.
 
-`crawl` leaves out a profile that does not exist. When a seed or a profile
-cannot be read, it raises `Unavailable` after the last profile.
+`crawl` leaves out a profile that does not exist. `SoundCloudAPI.crawl` raises
+`Unavailable` after the last profile when a seed, a profile or its followers
+cannot be read. The `crawl` of the other classes raises it for a reply that it
+cannot read, and stops at once for a request that fails.
+
+## Change the code of a caller
+
+A "request error" is `requests.HTTPError`, `ConnectionError`, `Timeout`, a
+`RuntimeError` from a challenge, or a JSON decode error. No class of this
+package is a subclass of `requests.RequestException` or `RuntimeError`.
+
+| Reply | Class |
+|---|---|
+| 404, 410 | `NotFound` |
+| 401, 403 | `AccessDenied` |
+| 401 or 403 with an HTML body | `Unavailable` with `status` |
+| 429, 5xx | `Unavailable` with `status` and `retry_after` (`None` for a date header) |
+| no answer | `Unavailable`, `status` is `None` |
+| another 4xx, or a body that is not JSON | `UnreadableReply` |
+
+| Function | Version 0.8 | This version |
+|---|---|---|
+| API or HTML call, request fails | request error | a class from the table above |
+| API or HTML call, missing URL, not named below | `HTTPError` 404 | `NotFound` |
+| yt-dlp call fails | yt-dlp error | by the "HTTP Error NNN" in its text (403 is `AccessDenied`), else `Unavailable` |
+| `client_id` page fails | request error or `RuntimeError` | from the table above; 404 is `Unavailable` |
+| `client_id` not in the scripts | `RuntimeError` | `UnreadableReply`, or `Unavailable` if a script did not load |
+| `client_id` script meets a challenge | stops | tries the other scripts |
+| `resolve_track`, `resolve_user` (API): missing, or other kind | `None` | `NotFound` |
+| `resolve_track`, `resolve_user` (API): reply without `kind` | `None` | `UnreadableReply` |
+| `resolve_track`, `resolve_user` (HTML, yt-dlp): 404 | `None` | `NotFound` |
+| `resolve_user` (HTML, yt-dlp), `resolve_track` (HTML): nothing to read | `None` | `UnreadableReply` |
+| `resolve_stream` (API): missing, other kind, or no stream | `None` | `NotFound` |
+| `resolve_stream` (API): reply without `kind` | the stream, or `None` | `UnreadableReply` |
+| `resolve_stream` (API): no transcoding reply has an address | `None` | `UnreadableReply` |
+| `resolve_stream` (API): each transcoding address is 404 | `HTTPError` | `NotFound` |
+| `resolve_stream` (yt-dlp): 404, or no stream | `None` | `NotFound` |
+| `resolve_*` (`SoundCloud`): no backend has it | `None`, or the first error | the first error |
+| `resolve_stream`: preview or encrypted | `str` | `StreamURL` with `restriction`, and a warning; `StreamRestricted` only with `allow_restricted=False` |
+| `resolve_stream`: blocked, no transcodings | `None` | `NotFound`; with `allow_restricted=False`, `StreamRestricted` |
+| `get_tracks`: missing URL | `HTTPError` 404 | `NotFound` |
+| `get_tracks`: URL of a track or an unknown kind | empty | empty |
+| `get_followers`, `get_following`, `get_reposts`: missing URL | empty | `NotFound` |
+| the same three: URL of a track or a set | used the wrong id | `NotFound` |
+| `search_*`: nothing found | empty | empty |
+| `download_track` (API): no stream | `RuntimeError` | `NotFound` |
+| `download_track` (API): HLS | `RuntimeError` | `UnreadableReply` |
+| `download_track` (API): short file or stopped stream | `RuntimeError` or request error | `Unavailable` |
+| `download_track` (API, `SoundCloud`): success | `Path` | `DownloadedTrack` with `restriction` |
+| `download_track` (`SoundCloud`): API fails and no yt-dlp | `ImportError` | `ImportError` |
+| `download_tracks`, `download_playlist` (API): each track fails | the last error | the last error, with these classes |
+| `SoundCloudAPI.crawl`, `export_jsonl`: unreadable profile | `RuntimeError` at the end | `Unavailable` at the end |
+| `crawl` of the other classes: missing seed | left out | left out |
+| `crawl` of the other classes: page with no name | left out | left out, `Unavailable` at the end |
+| `work.extra["artist_url"]` of a track in a set | the owner of the set | the uploader; `""` if the user data has no `permalink_url` |
+| subclass of `SoundCloudBase` | `resolve_stream(url, prefer)` | must also accept `allow_restricted` |
 
 ---
 [API index](api.md) · [Home](../README.md)

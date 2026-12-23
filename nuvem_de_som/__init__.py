@@ -272,6 +272,15 @@ def _fetch_client_id(session=None) -> str:
     raise UnreadableReply(f"{what}: not found in its scripts")
 
 
+def _crawl_error(errors: list) -> Unavailable:
+    name, exc = errors[0]
+    error = Unavailable(_clean(
+        f"crawl could not read {len(errors)} seeds or profiles, "
+        f"first {name.split('?')[0]}: {exc}"), getattr(exc, "status", None))
+    error.__cause__ = exc
+    return error
+
+
 def _get_client_id(session=None) -> str:
     global _CLIENT_ID
     with _CLIENT_ID_LOCK:
@@ -336,6 +345,9 @@ class DownloadedTrack(type(Path())):
     """The path of a saved track, with the ``restriction`` of its stream."""
 
     restriction = ""
+
+    def __reduce__(self):  # Path keeps only its parts in a pickle or a copy
+        return type(self), (str(self),), {"restriction": self.restriction}
 
 
 def _restricted(result, reason: str, what: str):
@@ -595,20 +607,30 @@ class SoundCloudBase(ABC):
         The default implementation does a flat search-people expansion with no
         social-graph traversal (suitable for HTML/yt-dlp backends that lack
         follower APIs).  Override in subclasses that have follower endpoints.
+
+        A seed that does not exist is left out. Raises :class:`Unavailable`
+        after the last seed if the reply for a seed could not be read.
         """
         if seen is None:
             seen = set()
         yielded = 0
+        unreadable: list[tuple[str, Exception]] = []
         for seed in seeds:
             query = seed if not seed.startswith("http") else ""
             if not query:
-                entity = self.resolve_user(seed)
+                try:
+                    entity = self.resolve_user(seed)
+                except NotFound:
+                    continue
+                except UnreadableReply as exc:
+                    unreadable.append((seed, exc))
+                    continue
                 if entity and seed not in seen:
                     seen.add(seed)
                     yield entity
                     yielded += 1
                     if max_artists and yielded >= max_artists:
-                        return
+                        break
             else:
                 for entity in self.search_people(query, limit=social_depth):
                     url = entity.extra.get("artist_url") or ""
@@ -617,7 +639,11 @@ class SoundCloudBase(ABC):
                         yield entity
                         yielded += 1
                         if max_artists and yielded >= max_artists:
-                            return
+                            break
+            if max_artists and yielded >= max_artists:
+                break
+        if unreadable:
+            raise _crawl_error(unreadable)
 
     def search(self, query: str, limit: int = 10) -> Iterator[Release]:
         """Combined search: artist tracks + set tracks + direct track search."""
@@ -806,7 +832,7 @@ class SoundCloudAPI(SoundCloudBase):
             untitled = sum(1 for t in tracks if not t.get("title"))
             if untitled:
                 log.warning("%d of %d tracks of %s have no data and are left out",
-                            untitled, len(tracks), url)
+                            untitled, len(tracks), _clean(url))
             for t in tracks:
                 if not t.get("title"):
                     continue
@@ -856,10 +882,11 @@ class SoundCloudAPI(SoundCloudBase):
             if not stream_url:
                 continue
             try:
-                result = self._call(stream_url).get("url")
+                reply = self._call(stream_url)
             except SoundCloudError as exc:  # another transcoding may work
                 failure = exc
                 continue
+            result = reply.get("url") if isinstance(reply, dict) else None
             if result:
                 return _restricted(StreamURL(result),
                                    reason or ("encrypted" if _encrypted(tc) else ""), what)
@@ -999,12 +1026,13 @@ class SoundCloudAPI(SoundCloudBase):
 
             # read the profile and its neighbours before it counts as seen
             try:
-                entity = self.resolve_user(url)
+                try:
+                    entity = self.resolve_user(url)
+                except NotFound:
+                    seen.add(url)
+                    continue
                 neighbours = list(self.get_followers(url, limit=social_depth))
                 neighbours += list(self.get_following(url, limit=social_depth))
-            except NotFound:
-                seen.add(url)
-                continue
             except Exception as exc:
                 log.warning("crawl: %s failed: %s", _clean(url), exc)
                 errors.append((url, exc))
@@ -1022,11 +1050,7 @@ class SoundCloudAPI(SoundCloudBase):
                 break
 
         if errors:
-            name, exc = errors[0]
-            raise Unavailable(_clean(
-                f"crawl could not read {len(errors)} seeds or profiles, "
-                f"first {name.split('?')[0]}: {exc}"),
-                getattr(exc, "status", None)) from exc
+            raise _crawl_error(errors)
 
     # -- download (pure requests, no yt-dlp) ---------------------------------
 
@@ -1782,7 +1806,7 @@ class SoundCloud(SoundCloudBase):
         except StreamRestricted:
             raise
         except Exception as exc:
-            log.debug("API download failed for %s (%s), trying yt-dlp", track_url, exc)
+            log.debug("API download failed for %s (%s), trying yt-dlp", _clean(track_url), exc)
         return self._ytdlp.download_track(track_url, output_dir=output_dir,
                                           verbose=verbose,
                                           allow_restricted=allow_restricted)

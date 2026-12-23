@@ -71,7 +71,7 @@ Scrapes SoundCloud's public HTML. It needs no API key.
 - `get_tracks(url, limit=20)`: extracts `<article itemprop="track">` schema.org markup, and provides title, URL, artist, `artist_url`, and duration
 - `search_tracks_enriched(query, limit=10)`: like `search_tracks` but adds artist and image with one extra `GET` per track
 - `get_track_meta(track_url)`: scrapes artist name and artwork from a single track page (one extra request)
-- `resolve_user(profile_url)`: scrapes Open Graph `og:title` / `og:image` and JSON-LD, and returns an `Entity` or `None`
+- `resolve_user(profile_url)`: scrapes Open Graph `og:title` / `og:image` and JSON-LD, and returns an `Entity`, or raises `NotFound` or `UnreadableReply`
 - `resolve_track(track_url)`: best-effort scrape, with no numeric IDs, so use the orchestrator for full metadata
 - `resolve_stream(...)`: always raises `NotImplementedError`
 
@@ -113,7 +113,7 @@ A subclass of `SoundCloudBase`. It holds a chain of
 `[SoundCloudAPI, SoundCloudYTDLP, SoundCloudHTML]`.
 
 - Generator methods (`search_*`, `get_tracks`) call `_try_each`. It walks the chain and returns results from the first backend that yields at least one item without raising.
-- Single-value methods (`resolve_*`) call `_try_each_value`. It returns the first non-`None` result.
+- Single-value methods (`resolve_*`) call `_try_each_value`. It returns the first result that a backend gives without an error.
 - Download methods try `SoundCloudAPI` first. On any exception, they fall back to `SoundCloudYTDLP`.
 
 ```python

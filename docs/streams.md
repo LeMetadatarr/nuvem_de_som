@@ -38,7 +38,8 @@ returned path holds the same value.
 | `allow_restricted` | `bool` | `True` | `False` raises `StreamRestricted`, with the cause in `exc.reason` |
 
 `download_track`, `download_tracks` and `download_playlist` take the same
-parameter. With `SoundCloudYTDLP`, `restriction` is `""` or `"preview"`.
+parameter. `SoundCloudYTDLP.download_playlist(allow_restricted=False)` raises
+`Unavailable` for a track that has only a preview. With `SoundCloudYTDLP`, `restriction` is `""` or `"preview"`.
 
 A `Release` from `SoundCloudAPI` has the cause in `work.extra["restriction"]`.
 A full track has no such key.

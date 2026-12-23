@@ -3,7 +3,7 @@
 SoundCloudAPI.resolve_stream() picks the best progressive transcoding and
 returns a direct audio URL — no yt-dlp required.
 """
-from nuvem_de_som import SoundCloudAPI
+from nuvem_de_som import SoundCloudAPI, SoundCloudError
 from nuvem_de_som import _get_client_id
 
 sc = SoundCloudAPI()
@@ -27,18 +27,12 @@ for t in transcodings:
     print(f"  protocol={fmt.get('protocol'):15s}  mime={fmt.get('mime_type'):15s}"
           f"  quality={t.get('quality')}")
 
-print()
-print("resolve_stream(prefer='progressive'):")
-url = sc.resolve_stream(track_url, prefer="progressive")
-if url:
-    print(f"  {url[:80]}...")
-else:
-    print("  None")
-
-print()
-print("resolve_stream(prefer='hls'):")
-url = sc.resolve_stream(track_url, prefer="hls")
-if url:
-    print(f"  {url[:80]}...")
-else:
-    print("  None")
+for prefer in ("progressive", "hls"):
+    print()
+    print(f"resolve_stream(prefer={prefer!r}):")
+    try:
+        url = sc.resolve_stream(track_url, prefer=prefer)
+    except SoundCloudError as exc:
+        print(f"  {exc}")
+    else:
+        print(f"  {url[:80]}...  restriction={url.restriction or 'none'}")

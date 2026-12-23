@@ -86,6 +86,10 @@ class Answer:
         import json
         return json.loads(self.content or b"null")
 
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"HTTP {self.status_code} from {net.host_of(self.url)}")
+
 
 class Session:
     """The session SoundCloudAPI is given: arrkit.net with spacing and arrkit's User-Agent. An error status is returned as an answer, not
