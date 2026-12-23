@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.0.5a1](https://github.com/LeMetadatarr/nuvem_de_som/tree/1.0.5a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/1.0.4a2...1.0.5a1)
+
+**Merged pull requests:**
+
+- fix: the token of a private link stays away from the web archive and the logs [\#69](https://github.com/LeMetadatarr/nuvem_de_som/pull/69) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
+## [1.0.4a2](https://github.com/LeMetadatarr/nuvem_de_som/tree/1.0.4a2) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/1.0.4a1...1.0.4a2)
+
 ## [1.0.4a1](https://github.com/LeMetadatarr/nuvem_de_som/tree/1.0.4a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/1.0.3a1...1.0.4a1)
