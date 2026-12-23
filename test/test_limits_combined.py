@@ -87,7 +87,7 @@ def test_another_limit_is_a_type_error(monkeypatch, call, limit):
         list(call(nds.SoundCloud(session=Site()), limit))
 
 
-@pytest.mark.parametrize("limit, term", [(None, "scsearchall:x"), ("2", "scsearch2:x")])
+@pytest.mark.parametrize("limit, term", [(None, "scsearch10:x"), ("2", "scsearch2:x")])
 def test_ytdlp_search_takes_the_limit(monkeypatch, limit, term):
     seen = []
     monkeypatch.setattr(sys.modules["yt_dlp"].YoutubeDL, "extract_info",

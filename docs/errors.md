@@ -47,7 +47,9 @@ second page with such items when nothing has been read, and when the address of
 the next page is not an address. When that address repeats, the list ends with a
 warning if items were read, and raises `UnreadableReply` if none were.
 
-`limit=None` and `float("inf")` are no limit; a search reads one page. A text
+`limit=None` and `float("inf")` are no limit. A search reads one page even so:
+`SoundCloudAPI` asks for the page size of SoundCloud, `SoundCloudHTML` gives
+each result of its one page, and `SoundCloudYTDLP` asks for 10 results. A text
 that is a number is read as that number. Another number (a fraction, a negative
 number, `nan`) does what it did before in each backend. A value that is no
 number raises `TypeError`, and no other backend is tried. A call for one item raises
@@ -68,8 +70,35 @@ cannot read, and stops at once for a request that fails.
 ## Change the code of a caller
 
 A "request error" is `requests.HTTPError`, `ConnectionError`, `Timeout`, a
-`RuntimeError` from a challenge, or a JSON decode error. No class of this
-package is a subclass of `requests.RequestException` or `RuntimeError`.
+`RuntimeError` from a challenge, or a JSON decode error.
+
+A new class also inherits the error that 0.8.3a1 raised for the same failure, so
+that the `except` of an older program still catches it:
+
+- Every class is a `requests.RequestException`.
+- `NotFound`, `AccessDenied` and an error for an HTTP status are a
+  `requests.HTTPError` with its `response` (status and headers, no body, and an
+  address without the query).
+- A request without a reply is also the class that the session raised, for
+  example `SSLError`, `ReadTimeout` or `ChunkedEncodingError`.
+- A challenge, the `client_id` search, a failed download and an unread `crawl`
+  are a `RuntimeError`.
+- `UnreadableReply` is a `ValueError`; for a body that is not JSON it is a
+  `requests.exceptions.JSONDecodeError`.
+- A yt-dlp failure is also the error class of yt-dlp.
+
+A reply that raised `AttributeError`, `TypeError` or `KeyError` raises
+`UnreadableReply`, which is none of the three. A malformed URL raises the error
+of `requests` for it.
+
+Every class has `status`, the HTTP status or `None`. HTTP 408 is `Unavailable`.
+`retry_after` reads the number and the date form of `Retry-After`.
+
+## Time limit
+
+Each request has a limit of 10 seconds, and a download has 60. `timeout=` on
+`SoundCloud`, `SoundCloudAPI` and `SoundCloudHTML` replaces both. On
+`SoundCloudYTDLP` it is the socket limit of yt-dlp.
 
 | Reply | Class |
 |---|---|
