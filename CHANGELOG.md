@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.3a1](https://github.com/LeMetadatarr/nuvem_de_som/tree/0.8.3a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/0.8.2a1...0.8.3a1)
+
+**Merged pull requests:**
+
+- fix: raise on a failed request, retry failed profiles, write whole downloads [\#50](https://github.com/LeMetadatarr/nuvem_de_som/pull/50) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.8.2a1](https://github.com/LeMetadatarr/nuvem_de_som/tree/0.8.2a1) (2026-12-22)
 
 [Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/0.8.1a2...0.8.2a1)
