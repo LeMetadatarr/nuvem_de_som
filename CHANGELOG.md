@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.2a1](https://github.com/LeMetadatarr/nuvem_de_som/tree/1.0.2a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/1.0.1a1...1.0.2a1)
+
+**Merged pull requests:**
+
+- fix: an odd reply gives results or a SoundCloudError [\#60](https://github.com/LeMetadatarr/nuvem_de_som/pull/60) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.0.1a1](https://github.com/LeMetadatarr/nuvem_de_som/tree/1.0.1a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/1.0.0a1...1.0.1a1)
