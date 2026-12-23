@@ -30,7 +30,7 @@ def old(monkeypatch):
             super().__init__()
             self.cf_mode, self.wayback_fallback, self.env_prefix = mode, wayback_fallback, env_prefix
 
-        def _fetch(self, method, url, *, params=None, headers=None, timeout=None):
+        def _fetch(self, method, url, *, params=None, headers=None, timeout=None, allow_redirects=True):
             self.live.append((url, self.headers.get("X-Mine"), self.cookies.get("mine")))
             if not self.up:
                 raise requests.ConnectionError("refused")
@@ -91,7 +91,7 @@ def test_a_subclass_without_the_argument_keeps_the_link_private(monkeypatch, cap
     asked = []
 
     class Mine(unblock_requests.CloudflareSession):
-        def request(self, method, url, params=None, headers=None, timeout=None):
+        def request(self, method, url, params=None, headers=None, timeout=None, allow_redirects=True):
             return super().request(method, url, params=params, headers=headers, timeout=timeout)
 
         def _via_wayback(self, url, *args):
