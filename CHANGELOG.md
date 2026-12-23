@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.0.4a1](https://github.com/LeMetadatarr/nuvem_de_som/tree/1.0.4a1) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/1.0.3a1...1.0.4a1)
+
+**Merged pull requests:**
+
+- fix: an address that cannot be split does not stop the next transcoding [\#66](https://github.com/LeMetadatarr/nuvem_de_som/pull/66) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+- docs: README, docs index, navigation and agent hints [\#65](https://github.com/LeMetadatarr/nuvem_de_som/pull/65) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.0.3a1](https://github.com/LeMetadatarr/nuvem_de_som/tree/1.0.3a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/1.0.2a1...1.0.3a1)
