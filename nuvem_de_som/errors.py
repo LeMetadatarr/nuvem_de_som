@@ -23,9 +23,8 @@ class _Reply(SoundCloudError, requests.RequestException):
         self.status = None if response is None else response.status_code
 
     def __reduce__(self):
-        public, base = getattr(type(self), "_joins", (type(self), None))
-        state = {k: v for k, v in self.__dict__.items() if k != "exc_info"}
-        return _copy, (public, base, self.args, state)
+        public, bases = getattr(type(self), "_joins", (type(self), ()))
+        return _copy, (public, bases, self.args, _state(self))
 
 
 class NotFound(_Reply, requests.HTTPError):
@@ -99,26 +98,37 @@ for _private in (_HTTPUnavailable, _RuntimeUnavailable, _CutDownload, _HTTPUnrea
 
 
 @functools.lru_cache(maxsize=None)
-def _joined(error: type, base: type) -> type:
-    """The class that is both *error* and *base*, with the name of *error*."""
-    if issubclass(error, base):
-        return error
-    try:
-        return type(error.__name__, (error, base),
-                    {"__module__": __name__, "_joins": (error, base)})
-    except TypeError:  # two C layouts cannot be one class
-        return error
+def _joined(error: type, *bases: type) -> type:
+    """The class that is *error* and each of *bases*, with the name of *error*.
+
+    A base that two C layouts forbid, and each one after it, is left out.
+    """
+    extra = tuple(b for b in bases if not issubclass(error, b))
+    while extra:
+        try:
+            return type(error.__name__, (error, *extra),
+                        {"__module__": __name__, "_joins": (error, extra)})
+        except TypeError:
+            extra = extra[:-1]
+    return error
 
 
-def _copy(error: type, base: type | None, args: tuple, state: dict) -> SoundCloudError:
-    kind = error if base is None else _joined(error, base)
-    out = OSError.__new__(kind, *args)
+def _state(error: BaseException) -> dict:
+    state = {k: v for k, v in error.__dict__.items() if k != "exc_info"}
+    if getattr(error, "errno", None) is not None:
+        state["errno"] = error.errno
+    return state
+
+
+def _copy(error: type, bases: tuple, args: tuple, state: dict) -> SoundCloudError:
+    out = OSError.__new__(_joined(error, *bases), *args)
     out.args = args
-    out.__dict__.update(state)
+    for name, value in state.items():
+        setattr(out, name, value)  # errno is not kept in __dict__
     return out
 
 
 def _with_base(error: SoundCloudError, base: type) -> SoundCloudError:
     """*error* that is also a *base*."""
-    public, own = getattr(type(error), "_joins", (type(error), None))
-    return _copy(_joined(public, own) if own else public, base, error.args, error.__dict__)
+    public, bases = getattr(type(error), "_joins", (type(error), ()))
+    return _copy(public, (*bases, base), error.args, _state(error))

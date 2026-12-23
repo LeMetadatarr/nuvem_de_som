@@ -273,13 +273,18 @@ def _get(session, url: str, what: str, **kwargs):
         resp = session.get(url, **kwargs)
     except Exception as exc:  # requests, curl_cffi, a challenge
         cause, raised = _cause(exc), type(exc)
+        kept = {name: getattr(exc, name) for name in ("errno", "code")
+                if getattr(exc, name, None) is not None}
     else:
         if resp.status_code < 400:
             return resp
         raise _status_error(resp.status_code, resp.headers or {}, what, _reply_of(resp))
     if issubclass(raised, requests.RequestException) and issubclass(raised, ValueError):
         raise raised(_clean(cause))  # a malformed URL: a wrong argument, not an outage
-    raise _with_base(Unavailable(f"{what}: no answer ({cause})"), raised) from cause
+    error = _with_base(Unavailable(f"{what}: no answer ({cause})"), raised)
+    for name, value in kept.items():
+        setattr(error, name, value)
+    raise error from cause
 
 
 # what the parsing of a reply with an unknown layout can raise

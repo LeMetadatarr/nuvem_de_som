@@ -244,3 +244,19 @@ def test_each_class_can_be_copied(error):
     for other in (copy.copy(error), copy.deepcopy(error), pickle.loads(pickle.dumps(error))):
         assert type(other) is type(error) and str(other) == "m"
         assert other.__dict__ == error.__dict__
+
+
+class CurlTimeout(OSError):  # the shape of an error of curl_cffi
+    def __init__(self, message, code=0):
+        super().__init__(message)
+        self.code = code
+
+
+@pytest.mark.parametrize("cause", [CurlTimeout("no", 28), TimeoutError(110, "no"),
+                                   ConnectionResetError(104, "no")],
+                         ids=["curl", "timeout", "reset"])
+def test_an_error_of_another_family_can_be_copied(cause):
+    error = raised(lambda: nds.SoundCloudAPI(session=Session(cause)).search_tracks("x"))
+    for one in (error, copy.copy(error), copy.deepcopy(error), pickle.loads(pickle.dumps(error))):
+        assert isinstance(one, nds.Unavailable) and isinstance(one, type(cause))
+        assert (one.errno, getattr(one, "code", None)) == (cause.errno, getattr(cause, "code", None))
