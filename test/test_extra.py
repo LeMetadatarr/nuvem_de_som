@@ -12,6 +12,7 @@ import pytest
 import requests
 from bs4 import BeautifulSoup
 
+from nuvem_de_som import NotFound, UnreadableReply
 from nuvem_de_som import (
     SoundCloud,
     SoundCloudAPI,
@@ -230,7 +231,7 @@ class TestFetchClientId:
             '<html><script src="https://a-v2.sndcdn.com/assets/0.js"></script>'
             '<script src="https://a-v2.sndcdn.com/assets/1.js"></script></html>'
         ))
-        homepage.raise_for_status.return_value = None
+        homepage.status_code = 200
         bundle_no_match = MagicMock(text="nothing here")
         bundle_match = MagicMock(text='client_id:"abcdef0123456789abcdef0123456789"')
 
@@ -250,7 +251,7 @@ class TestFetchClientId:
             '<script src="https://a-v2.sndcdn.com/assets/0.js"></script>'
             '<script src="https://a-v2.sndcdn.com/assets/1.js"></script>'
         ))
-        homepage.raise_for_status.return_value = None
+        homepage.status_code = 200
         good = MagicMock(text='"client_id":"abcdef0123456789abcdef0123456789"')
 
         calls = {"n": 0}
@@ -270,18 +271,18 @@ class TestFetchClientId:
 
     def test_no_match_raises(self):
         homepage = MagicMock(text='<script src="https://x/a.js"></script>')
-        homepage.raise_for_status.return_value = None
+        homepage.status_code = 200
         bundle = MagicMock(text="no match here")
         s = MagicMock()
         s.get.side_effect = [homepage, bundle]
-        with pytest.raises(RuntimeError, match="client_id"):
+        with pytest.raises(UnreadableReply, match="client_id"):
             _fetch_client_id(session=s)
 
     def test_default_path_uses_requests_module(self):
         with patch("nuvem_de_som.requests.get") as g:
             g.side_effect = [
                 MagicMock(text='<script src="https://x/a.js"></script>',
-                          raise_for_status=lambda: None),
+                          status_code=200),
                 MagicMock(text='client_id=abcdef0123456789abcdef0123456789'),
             ]
             cid = _fetch_client_id(session=None)
@@ -407,6 +408,7 @@ class TestApiResolveStream:
     def test_returns_progressive_url(self):
         sc = SoundCloudAPI()
         resource = {
+            "kind": "track",
             "media": {
                 "transcodings": [
                     {"url": "https://api/hls", "format": {"protocol": "hls"}},
@@ -426,13 +428,15 @@ class TestApiResolveStream:
 
     def test_returns_none_when_no_url(self):
         sc = SoundCloudAPI()
-        resource = {"media": {"transcodings": [{"format": {"protocol": "hls"}}]}}
+        resource = {"kind": "track",
+                    "media": {"transcodings": [{"format": {"protocol": "hls"}}]}}
         with patch.object(sc, "_call", return_value=resource):
-            assert sc.resolve_stream("https://x") is None
+            with pytest.raises(NotFound):
+                sc.resolve_stream("https://x")
 
     def test_skips_empty_url_falls_through(self):
         sc = SoundCloudAPI()
-        resource = {"media": {"transcodings": [
+        resource = {"kind": "track", "media": {"transcodings": [
             {"format": {"protocol": "progressive"}},  # no url
             {"url": "https://api/p2",
              "format": {"protocol": "progressive"}},
@@ -462,7 +466,7 @@ class TestApiResolveStream:
         even though the parsed Release metadata (bitrate="256") advertised hq.
         """
         sc = SoundCloudAPI()
-        resource = {"media": {"transcodings": [
+        resource = {"kind": "track", "media": {"transcodings": [
             {"url": "https://api/sq", "format": {"protocol": "progressive"},
              "quality": "sq"},
             {"url": "https://api/hq", "format": {"protocol": "progressive"},
@@ -484,10 +488,11 @@ class TestApiResolveStream:
 # ---------------------------------------------------------------------------
 
 class TestApiResolveUserTrack:
-    def test_resolve_user_non_user_returns_none(self):
+    def test_resolve_user_non_user_raises(self):
         sc = SoundCloudAPI()
         with patch.object(sc, "_call", return_value={"kind": "track"}):
-            assert sc.resolve_user("https://x") is None
+            with pytest.raises(NotFound):
+                sc.resolve_user("https://x")
 
     def test_resolve_user_exception(self):
         sc = SoundCloudAPI()
@@ -495,10 +500,11 @@ class TestApiResolveUserTrack:
             with pytest.raises(RuntimeError):
                 sc.resolve_user("https://x")
 
-    def test_resolve_track_non_track(self):
+    def test_resolve_track_non_track_raises(self):
         sc = SoundCloudAPI()
         with patch.object(sc, "_call", return_value={"kind": "user"}):
-            assert sc.resolve_track("https://x") is None
+            with pytest.raises(NotFound):
+                sc.resolve_track("https://x")
 
     def test_resolve_track_exception(self):
         sc = SoundCloudAPI()
@@ -517,8 +523,9 @@ class TestApiDownload:
 
     def test_download_track_no_stream_raises(self, tmp_path):
         sc = SoundCloudAPI()
-        with patch.object(sc, "resolve_stream", return_value=None):
-            with pytest.raises(RuntimeError, match="resolve stream"):
+        with patch.object(sc, "resolve_stream",
+                          side_effect=NotFound("stream of x: the track has no stream")):
+            with pytest.raises(NotFound, match="no stream"):
                 sc.download_track("https://x", output_dir=str(tmp_path))
 
     def test_download_track_writes_file(self, tmp_path):
@@ -530,7 +537,7 @@ class TestApiDownload:
         cm.__enter__ = MagicMock(return_value=cm)
         cm.__exit__ = MagicMock(return_value=False)
         cm.iter_content.return_value = [b"abc", b"def"]
-        cm.raise_for_status.return_value = None
+        cm.status_code, cm.headers = 200, {}
 
         with patch("nuvem_de_som.requests.get", return_value=cm) as get:
             with patch.object(sc, "resolve_stream", return_value="https://stream"):
@@ -549,7 +556,7 @@ class TestApiDownload:
         cm.__enter__ = MagicMock(return_value=cm)
         cm.__exit__ = MagicMock(return_value=False)
         cm.iter_content.return_value = [b"x"]
-        cm.raise_for_status.return_value = None
+        cm.status_code, cm.headers = 200, {}
         with patch("nuvem_de_som.requests.get", return_value=cm):
             with patch.object(sc, "resolve_stream", return_value="https://s"):
                 with patch.object(sc, "_call", side_effect=RuntimeError):
@@ -563,7 +570,7 @@ class TestApiDownload:
         cm.__enter__ = MagicMock(return_value=cm)
         cm.__exit__ = MagicMock(return_value=False)
         cm.iter_content.return_value = [b"x"]
-        cm.raise_for_status.return_value = None
+        cm.status_code, cm.headers = 200, {}
         with patch("nuvem_de_som.requests.get", return_value=cm):
             with patch.object(sc, "resolve_stream", return_value="https://s"):
                 with patch.object(sc, "_call",
@@ -724,12 +731,14 @@ class TestHtmlParsers:
         sc = SoundCloudHTML()
         html = '<script type="application/ld+json">{ broken json</script>'
         with patch.object(sc, "_get_soup", return_value=_soup(html)):
-            assert sc.resolve_user("https://soundcloud.com/u") is None
+            with pytest.raises(UnreadableReply):
+                sc.resolve_user("https://soundcloud.com/u")
 
     def test_resolve_user_no_data(self):
         sc = SoundCloudHTML()
         with patch.object(sc, "_get_soup", return_value=_soup("<html></html>")):
-            assert sc.resolve_user("https://soundcloud.com/u") is None
+            with pytest.raises(UnreadableReply):
+                sc.resolve_user("https://soundcloud.com/u")
 
     def test_resolve_user_exception(self):
         sc = SoundCloudHTML()
@@ -740,7 +749,8 @@ class TestHtmlParsers:
     def test_resolve_track_no_meta(self):
         sc = SoundCloudHTML()
         with patch.object(sc, "get_track_meta", return_value={}):
-            assert sc.resolve_track("https://x") is None
+            with pytest.raises(UnreadableReply):
+                sc.resolve_track("https://x")
 
     def test_resolve_track_exception(self):
         sc = SoundCloudHTML()
@@ -933,7 +943,8 @@ class TestYtdlp:
         ydl_module = MagicMock()
         ydl_module.YoutubeDL.return_value = FakeYDL({})
         with patch("nuvem_de_som._ydl_import", return_value=ydl_module):
-            assert sc.resolve_user("https://x") is None
+            with pytest.raises(UnreadableReply):
+                sc.resolve_user("https://x")
 
     def test_resolve_user_exception_raises(self):
         sc = SoundCloudYTDLP()
@@ -1043,8 +1054,9 @@ class TestYtdlp:
 class TestOrchestrator:
     def test_resolve_user_falls_through(self):
         sc = SoundCloud()
-        with patch.object(sc._chain[0], "resolve_user", return_value=None):
-            with patch.object(sc._chain[1], "resolve_user", return_value=None):
+        failed = UnreadableReply("unknown layout")
+        with patch.object(sc._chain[0], "resolve_user", side_effect=failed):
+            with patch.object(sc._chain[1], "resolve_user", side_effect=failed):
                 with patch.object(sc._chain[2], "resolve_user",
                                   return_value="X"):
                     assert sc.resolve_user("u") == "X"
@@ -1059,7 +1071,8 @@ class TestOrchestrator:
 
     def test_resolve_track_falls_through(self):
         sc = SoundCloud()
-        with patch.object(sc._chain[0], "resolve_track", return_value=None):
+        with patch.object(sc._chain[0], "resolve_track",
+                          side_effect=UnreadableReply("unknown layout")):
             with patch.object(sc._chain[1], "resolve_track",
                               return_value="R"):
                 assert sc.resolve_track("u") == "R"

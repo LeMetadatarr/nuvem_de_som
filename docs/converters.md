@@ -27,7 +27,8 @@ conversion step is needed.
 | `release.work.runtime` | `float \| None` | `duration / 1000` seconds |
 | `release.work.credits[0].entity.name` | `str` | Uploader `username` |
 | `release.work.credits[0].relation_role` | `RelationRole` | `PERFORMER` (tracks) or `CREATOR` (sets) |
-| `release.work.extra["artist_url"]` | `str` | Uploader `permalink_url` |
+| `release.work.extra["artist_url"]` | `str` | `permalink_url` of the user who uploaded this track; the owner of the set only when the track has no user data |
+| `release.work.extra["restriction"]` | `str` | `SoundCloudAPI` only: `"preview"`, `"blocked"` or `"encrypted"`; key absent for a full track |
 | `release.work.aka` | `list[str]` | `[permalink]` (URL slug) |
 | `release.work.content_genres` | `list[str]` | From `genre` and `tag_list`, mapped to `GENRE_*` constants when recognized |
 | `release.work.production_country` | `str` | Uploader `country_code` (ISO 3166 alpha-2) |

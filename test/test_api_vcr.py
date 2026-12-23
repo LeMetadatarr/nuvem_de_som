@@ -17,7 +17,7 @@ import pytest
 
 from mediavocab import Entity, Release
 
-from nuvem_de_som import SoundCloudAPI
+from nuvem_de_som import SoundCloudAPI, StreamRestricted
 
 
 pytestmark = pytest.mark.vcr
@@ -85,7 +85,13 @@ def test_resolve_user_returns_entity():
     assert ent.external_ids.get("soundcloud_user_id")
 
 
+@pytest.mark.vcr(allow_playback_repeats=True)
 def test_resolve_stream_returns_progressive_url():
-    url = SoundCloudAPI().resolve_stream(TRACK_URL, prefer="progressive")
+    # the track of the cassette is a Go+ track: SoundCloud serves a preview
+    with pytest.raises(StreamRestricted) as exc:
+        SoundCloudAPI().resolve_stream(TRACK_URL)
+    assert exc.value.reason == "preview"
+    url = SoundCloudAPI().resolve_stream(TRACK_URL, prefer="progressive",
+                                         allow_restricted=True)
     assert isinstance(url, str)
     assert url.startswith("http")

@@ -10,12 +10,30 @@ url = sc.resolve_stream(track_url, prefer="hls")
 `prefer` accepts only `"progressive"` or `"hls"`. Any other value raises a
 `ValueError`.
 
-`resolve_stream` returns the direct audio URL as a string, or `None` when
-the track does not exist or has no stream. A failed request raises.
+`resolve_stream` returns the direct audio URL as a string. It raises `NotFound`
+when the track does not exist or has no stream. See [Errors](errors.md).
 
 `SoundCloudAPI.download_track` writes a temporary file, checks its length and
-renames it. It raises `RuntimeError` for an HLS stream; `SoundCloud` then tries
-yt-dlp, which can download HLS.
+renames it. It raises `UnreadableReply` for an HLS stream; `SoundCloud` then
+tries yt-dlp, which can download HLS.
+
+## Restricted streams
+
+Some tracks have no full, plain stream. `resolve_stream` raises
+`StreamRestricted` for them, and `exc.reason` gives the cause:
+
+| `reason` | Cause |
+|---|---|
+| `"preview"` | SoundCloud serves only a part of the track (Go+) |
+| `"blocked"` | SoundCloud does not serve the track to this caller |
+| `"encrypted"` | All streams need a decryption key |
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `allow_restricted` | `bool` | `False` | Give the preview or encrypted URL |
+
+A `Release` from `SoundCloudAPI` has the same value in
+`work.extra["restriction"]`. A full track has no such key.
 
 ### SoundCloudAPI path
 

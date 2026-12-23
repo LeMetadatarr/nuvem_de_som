@@ -54,6 +54,7 @@ from nuvem_de_som import (
     _map_license,
     _set_dict_to_release,
     _track_dict_to_release,
+    restriction,
 )
 
 API_VERSION = 1
@@ -84,10 +85,6 @@ class Answer:
     def json(self):
         import json
         return json.loads(self.content or b"null")
-
-    def raise_for_status(self):
-        if self.status_code >= 400:
-            raise requests.HTTPError(f"HTTP {self.status_code} from {net.host_of(self.url)}")
 
 
 class Session:
@@ -161,9 +158,7 @@ def extension_of(codec):
 
 def restricted(raw):
     """True when SoundCloud serves the track only as a preview or not at all (Go+)."""
-    return (raw.get("access") not in (None, "playable") or raw.get("policy") in ("SNIP", "BLOCK")
-            or raw.get("monetization_model") == "SUB_HIGH_TIER"
-            or any(t.get("snipped") for t in (raw.get("media") or {}).get("transcodings") or []))
+    return restriction(raw) in ("preview", "blocked")
 
 
 def refusal(raw):

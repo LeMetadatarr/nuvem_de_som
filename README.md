@@ -68,6 +68,7 @@ for entity in sc.search_people("acidkid", limit=5):
 # Resolve a direct stream URL (no yt-dlp)
 url = sc.resolve_stream("https://soundcloud.com/acidkid/piratech-nuclear-chill")
 url = sc.resolve_stream("...", prefer="hls")   # or "progressive" (default)
+# a failed call raises SoundCloudError; a preview raises StreamRestricted (docs/errors.md)
 
 # Download: SoundCloudAPI uses pure requests. SoundCloudYTDLP uses yt-dlp
 path = sc.download_track("https://soundcloud.com/acidkid/piratech-nuclear-chill",

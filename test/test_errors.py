@@ -1,0 +1,263 @@
+"""The library raises its own errors, with no client_id; a track of a set keeps
+its own artist page; a restricted stream is not given as a full one."""
+import json
+import traceback
+
+import pytest
+import requests
+
+import nuvem_de_som as nds
+
+KEY = "dummyclientid0000000000000000000"
+RESOLVE = "https://api-v2.soundcloud.com/resolve"
+
+
+@pytest.fixture(autouse=True)
+def client_id(monkeypatch):
+    monkeypatch.setattr(nds, "_CLIENT_ID", KEY)
+    monkeypatch.setattr(nds, "_fetch_client_id", lambda session=None: KEY)
+
+
+class Session:
+    """Answers each GET with ``reply(url)``: (status, body) or an exception."""
+
+    def __init__(self, reply):
+        self.reply, self.calls = reply, []
+
+    def get(self, url, params=None, **kw):
+        self.calls.append(url)
+        out = self.reply(url)
+        full = requests.Request("GET", url, params=params).prepare().url
+        if isinstance(out, type):
+            raise out(f"Max retries exceeded with url: {full}")
+        status, body = out
+        resp = requests.Response()
+        resp.status_code, resp.url = status, full
+        resp.headers["Retry-After"] = "7"
+        resp._content = body if isinstance(body, bytes) else json.dumps(body).encode()
+        return resp
+
+
+def api(reply):
+    return nds.SoundCloudAPI(session=Session(reply))
+
+
+def printed(exc):
+    """The text of the error and of each error that a traceback shows with it."""
+    seen = []
+    while exc:
+        seen.append("".join(traceback.format_exception_only(exc)))
+        exc = exc.__cause__ or exc.__context__
+    return "".join(seen)
+
+
+@pytest.mark.parametrize("status, kind", [
+    (404, "NotFound"), (401, "AccessDenied"), (403, "AccessDenied"),
+    (429, "Unavailable"), (503, "Unavailable"), (400, "UnreadableReply"),
+])
+def test_an_error_status_raises_the_library_error_without_the_key(status, kind):
+    with pytest.raises(Exception) as exc:
+        api(lambda url: (status, {})).resolve_track("https://soundcloud.com/a/b")
+    assert type(exc.value).__name__ == kind
+    assert str(exc.value) == (
+        f"SoundCloud /resolve https://soundcloud.com/a/b: HTTP {status}")
+    assert KEY not in printed(exc.value)
+    assert "client_id" not in printed(exc.value)
+
+
+def test_unavailable_has_status_and_retry_after():
+    with pytest.raises(nds.Unavailable) as exc:
+        api(lambda url: (429, {})).resolve_user("https://soundcloud.com/a")
+    assert (exc.value.status, exc.value.retry_after) == (429, 7.0)
+
+
+@pytest.mark.parametrize("failure", [requests.ConnectionError, requests.Timeout,
+                                     RuntimeError])
+def test_no_answer_keeps_the_key_out_of_the_cause(failure):
+    with pytest.raises(Exception) as exc:
+        api(lambda url: failure).resolve_user("https://soundcloud.com/a")
+    assert type(exc.value).__name__ == "Unavailable"
+    assert type(exc.value.__cause__) is failure
+    assert "Max retries exceeded" in str(exc.value.__cause__)
+    assert KEY not in printed(exc.value)
+    assert "client_id=" not in printed(exc.value)
+
+
+def test_a_private_link_token_stays_out_of_the_error():
+    with pytest.raises(Exception) as exc:
+        api(lambda url: (404, {})).resolve_track(
+            "https://soundcloud.com/a/b/s-Dummy123?si=dummy")
+    assert "Dummy123" not in printed(exc.value)
+    assert "si=dummy" not in printed(exc.value)
+
+
+def test_a_reply_that_is_not_json_is_unreadable():
+    with pytest.raises(Exception) as exc:
+        api(lambda url: (200, b"<html>")).resolve_track("https://soundcloud.com/a/b")
+    assert type(exc.value).__name__ == "UnreadableReply"
+
+
+def test_the_download_error_has_no_signed_query(monkeypatch, tmp_path):
+    sc = nds.SoundCloudAPI(session=Session(lambda url: (404, {})))
+    monkeypatch.setattr(sc, "resolve_stream", lambda *a, **kw:
+                        "https://cdn.example/x.mp3?Signature=dummysignature")
+    cdn = Session(lambda url: requests.ConnectionError)
+    monkeypatch.setattr(nds.requests, "get", cdn.get)
+    with pytest.raises(Exception) as exc:
+        sc.download_track("https://soundcloud.com/a/b", output_dir=str(tmp_path))
+    assert type(exc.value).__name__ == "Unavailable"
+    assert "dummysignature" not in printed(exc.value)
+
+
+def test_each_track_of_a_set_has_its_own_artist_page():
+    def track(n, name):
+        return {"kind": "track", "id": n, "title": f"t{n}", "permalink_url":
+                f"https://soundcloud.com/{name}/t{n}",
+                "user": {"username": name, "id": n,
+                         "permalink_url": f"https://soundcloud.com/{name}"}}
+
+    playlist = {"kind": "playlist", "id": 9, "title": "set",
+                "permalink_url": "https://soundcloud.com/owner/sets/s",
+                "user": {"username": "owner", "id": 3,
+                         "permalink_url": "https://soundcloud.com/owner"},
+                "tracks": [track(1, "ana"), track(2, "rui")]}
+    search = {"collection": [playlist]}
+
+    def reply(url):
+        return 200, search if "search" in url else playlist
+
+    want = [("ana", "https://soundcloud.com/ana"),
+            ("rui", "https://soundcloud.com/rui")]
+
+    def got(releases):
+        return [(r.work.credits[0].entity.name, r.work.extra["artist_url"])
+                for r in releases]
+
+    assert got(api(reply).get_tracks("https://soundcloud.com/owner/sets/s")) == want
+    found = next(iter(api(reply).search_sets("set")))
+    assert [a.work.extra["artist_url"] for a in found.work.tracklist] == [
+        url for _, url in want]
+
+
+def stream_track(protocols=("progressive",), snipped=False, **fields):
+    return {"kind": "track", "id": 1, "title": "t", "user": {"username": "u"},
+            "media": {"transcodings": [
+                {"url": f"https://api-v2.soundcloud.com/media/{p}",
+                 "snipped": snipped, "format": {"protocol": p}}
+                for p in protocols]}, **fields}
+
+
+def stream_api(track):
+    def reply(url):
+        if url == RESOLVE:
+            return 200, track
+        return 200, {"url": "https://cdn.example/" + url.rsplit("/", 1)[1]}
+    return api(reply)
+
+
+@pytest.mark.parametrize("track, reason", [
+    (stream_track(snipped=True), "preview"),
+    (stream_track(policy="SNIP"), "preview"),
+    (stream_track(access="preview"), "preview"),
+    (stream_track(policy="BLOCK"), "blocked"),
+    (stream_track(("ctr-encrypted-hls", "cbc-encrypted-hls")), "encrypted"),
+])
+def test_a_restricted_stream_is_named_and_not_given(track, reason):
+    sc = stream_api(track)
+    with pytest.raises(Exception) as exc:
+        sc.resolve_stream("https://soundcloud.com/a/b")
+    assert type(exc.value).__name__ == "StreamRestricted"
+    assert exc.value.reason == reason
+    assert sc.session.calls == [RESOLVE]
+    release = sc.resolve_track("https://soundcloud.com/a/b")
+    assert release.work.extra["restriction"] == reason
+
+
+def test_the_caller_can_ask_for_a_restricted_stream():
+    sc = stream_api(stream_track(snipped=True))
+    assert sc.resolve_stream("https://soundcloud.com/a/b", allow_restricted=True) \
+        == "https://cdn.example/progressive"
+
+
+def test_a_full_track_never_gives_the_encrypted_stream():
+    sc = stream_api(stream_track(("ctr-encrypted-hls", "hls")))
+    assert sc.resolve_stream("https://soundcloud.com/a/b") == "https://cdn.example/hls"
+    assert "restriction" not in sc.resolve_track("https://soundcloud.com/a/b").work.extra
+
+
+def test_a_track_with_no_stream_is_not_found():
+    with pytest.raises(Exception) as exc:
+        stream_api(stream_track(())).resolve_stream("https://soundcloud.com/a/b")
+    assert type(exc.value).__name__ == "NotFound"
+
+
+def test_the_orchestrator_does_not_ask_another_backend_after_not_found():
+    asked = []
+    sc = nds.SoundCloud(session=Session(lambda url: (404, {})))
+    sc._chain[1:] = [type("Other", (), {
+        "resolve_track": lambda self, url: asked.append(url)})()]
+    with pytest.raises(Exception) as exc:
+        sc.resolve_track("https://soundcloud.com/a/b")
+    assert type(exc.value).__name__ == "NotFound"
+    assert asked == []
+
+
+def test_nds_download_prints_the_error(monkeypatch):
+    from click.testing import CliRunner
+
+    from nuvem_de_som.cli import cli
+
+    def download_track(self, url, output_dir=".", verbose=False):
+        raise nds.NotFound("stream of u: the track has no stream")
+
+    monkeypatch.setattr(nds.SoundCloudAPI, "download_track", download_track)
+    result = CliRunner().invoke(cli, ["--backend", "api", "download", "u"], obj={})
+    assert result.exit_code == 1
+    assert "Download failed: stream of u: the track has no stream" in result.output
+
+
+def ytdlp(monkeypatch, result):
+    """A fake yt-dlp whose extract_info returns or raises *result*."""
+    class YoutubeDL:
+        def __init__(self, opts):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def extract_info(self, url, download):
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+    monkeypatch.setattr(nds, "_ydl_import",
+                        lambda: type("yt_dlp", (), {"YoutubeDL": YoutubeDL}))
+    return nds.SoundCloudYTDLP()
+
+
+@pytest.mark.parametrize("text, kind", [
+    ("HTTP Error 404: Not Found", "NotFound"),
+    ("HTTP Error 503: Service Unavailable", "Unavailable"),
+    ("Unable to extract data", "Unavailable"),
+])
+def test_a_ytdlp_failure_raises_the_library_error(monkeypatch, text, kind):
+    failure = Exception(f"{text} ({RESOLVE}?client_id={KEY})")
+    sc = ytdlp(monkeypatch, failure)
+    with pytest.raises(Exception) as exc:
+        sc.resolve_stream("https://soundcloud.com/a/b")
+    assert type(exc.value).__name__ == kind
+    assert KEY not in printed(exc.value)
+
+
+def test_ytdlp_does_not_give_a_preview_unasked(monkeypatch):
+    sc = ytdlp(monkeypatch, {"formats": [
+        {"format_id": "http_mp3_128_preview", "protocol": "https",
+         "url": "https://cdn.example/preview"}]})
+    with pytest.raises(Exception) as exc:
+        sc.resolve_stream("https://soundcloud.com/a/b")
+    assert type(exc.value).__name__ == "StreamRestricted"
+    assert sc.resolve_stream("https://soundcloud.com/a/b", allow_restricted=True) \
+        == "https://cdn.example/preview"
