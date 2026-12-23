@@ -1,137 +1,64 @@
-# nuvem_de_som API
+# Followers, reposts and crawl
+<!-- agent-hint
+covers: social graph methods of SoundCloudAPI, JSONL export
+source: nuvem_de_som/__init__.py, nuvem_de_som/dataset.py
+generated: no
+verify: python ../.github/scripts/check_examples.py
+see: index.md
+-->
 
-See the split docs for full coverage:
+The methods on this page send requests to SoundCloud.
 
-- [Getting started](getting-started.md)
-- [Backends reference](backends.md): `SoundCloudAPI`, `SoundCloudHTML`, `SoundCloudYTDLP`, `SoundCloud`
-- [Streams and transcodings](streams.md): `resolve_stream`, progressive vs HLS, `_parse_transcodings`
-- [mediavocab converters](converters.md): `Release` and `Entity` field reference
-- [Errors](errors.md): the classes that a failed call raises
-- [Transport](transport.md): `default_session`, `NUVEM_TRANSPORT`, curl_cffi
-- [CLI reference](cli.md): `nds` commands and options
+## Followers, followed profiles and reposts
 
----
+```py
+from nuvem_de_som import SoundCloudAPI
 
-## SoundCloudAPI: additional methods
-
-### `get_followers(profile_url, limit=200)`
-
-Yields `Entity` objects for users who follow the given profile.
-
-```python
 sc = SoundCloudAPI()
-for follower in sc.get_followers("https://soundcloud.com/noisia", limit=50):
-    print(follower.name, follower.extra.get("followers_count"))
-```
-
-`get_followers` resolves the profile URL to a numeric user id first, then
-paginates `/users/{id}/followers` with `linked_partitioning=1`. It raises
-`NotFound` if the profile does not exist.
-
-Parameters:
-
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `profile_url` | `str` | n/a | SoundCloud profile URL |
-| `limit` | `int` | `200` | Maximum number of followers to yield |
-
-Returns: `Iterator[mediavocab.Entity]`
-
----
-
-### `get_following(profile_url, limit=200)`
-
-Yields `Entity` objects for users that the given profile follows.
-
-```python
-for followed in sc.get_following("https://soundcloud.com/noisia", limit=50):
-    print(followed.name)
-```
-
-This has the same pagination behavior as `get_followers`. It paginates
-`/users/{id}/followings`.
-
-Returns: `Iterator[mediavocab.Entity]`
-
----
-
-### `get_reposts(profile_url, limit=50)`
-
-Yields `Release` objects for tracks reposted by the given profile.
-
-```python
-for release in sc.get_reposts("https://soundcloud.com/noisia", limit=20):
-    print(release.work.title, release.uri)
-```
-
-`get_reposts` paginates `/stream/users/{id}/reposts`. Items without a title
-are skipped silently.
-
-Returns: `Iterator[mediavocab.Release]`
-
----
-
-### `crawl(seeds, *, social_depth=50, max_artists=0, seen=None)`
-
-A BFS generator that discovers artists through their social graph.
-
-```python
-seen = set()
-for entity in sc.crawl(
-    ["https://soundcloud.com/noisia", "black metal"],
-    social_depth=20,
-    max_artists=100,
-    seen=seen,
-):
+for entity in sc.get_followers("https://soundcloud.com/noisia", limit=50):
     print(entity.name, entity.extra.get("followers_count"))
 ```
 
-A seed can be a SoundCloud profile URL or a keyword query string. A keyword
-seed resolves to the top `search_people` result. A seed with
-no result is skipped. A profile that cannot be read is not added to `seen`; it
-is logged, and `crawl` raises `Unavailable` after the last
-profile. A profile that does not exist is left out. For each artist in the frontier, `crawl` fetches and
-enqueues up to `social_depth` followers and followings.
+| Method | `limit` by default | Returns |
+| :--- | :--- | :--- |
+| `get_followers(profile_url, limit=200)` | 200 | `Entity` |
+| `get_following(profile_url, limit=200)` | 200 | `Entity` |
+| `get_reposts(profile_url, limit=50)` | 50 | `Release` |
 
-Parameters:
+Each method reads the id of the profile first and then the pages. A profile that does not exist raises `NotFound`. `get_reposts` leaves out an entry that has no track with a title.
 
-| Name | Type | Default | Description |
-|---|---|---|---|
-| `seeds` | `list[str]` | n/a | Profile URLs or keyword query strings |
-| `social_depth` | `int` | `50` | Max followers/followings to enqueue per artist |
-| `max_artists` | `int` | `0` | Stop after this many yields (0 = unlimited) |
-| `seen` | `set[str] \| None` | `None` | Mutable set of visited URLs, mutated in place for resumability |
+## Crawl
 
-Returns: `Iterator[mediavocab.Entity]`
+`crawl(seeds, *, social_depth=50, max_artists=0, seen=None)` gives profiles as `Entity`.
 
-`crawl` mutates the `seen` set in place. Pass the same set across multiple
-`crawl()` calls to resume without visiting an already-seen profile again.
-
----
-
-## Entity: extra fields
-
-The people methods (`search_people`, `resolve_user`, `get_followers`,
-`get_following`) all populate the following fields with `_sc_user_to_dict()`:
-
-| `entity.extra` key | Source | Notes |
-|---|---|---|
-| `"artist_url"` | `permalink_url` | Full profile URL |
-| `"image"` | `avatar_url` | Avatar image URL |
-| `"country"` | `country_code` | ISO 3166 alpha-2 when known |
-| `"permalink"` | `permalink` | URL slug |
-| `"verified"` | `verified` | `"1"` when the account is verified; key absent otherwise |
-| `"followers_count"` | `followers_count` | String int when present in the API response |
-| `"followings_count"` | `followings_count` | String int when present in the API response |
-| `"track_count"` | `track_count` | String int when present in the API response |
-
-All count fields are stored as strings, since `Entity.extra` is a
-`dict[str, str]`. Convert them as needed:
-
-```python
-followers = int(entity.extra.get("followers_count") or 0)
-verified   = bool(entity.extra.get("verified"))
+```py
+seen = set()
+for entity in sc.crawl(["https://soundcloud.com/noisia", "black metal"],
+                       social_depth=20, max_artists=100, seen=seen):
+    print(entity.name)
 ```
 
+A seed is a profile address, or a search text if it does not start with `http`. A search text gives the first result of `search_people`. `SoundCloudAPI.crawl` reads each profile, then up to `social_depth` followers and up to `social_depth` followed profiles, and puts them in the queue. It does not wait between requests.
+
+`max_artists=0` is no limit. `seen` is a set of profile addresses that the crawl changes: a profile that was read goes into it. Give the same set to a later call to leave these out. A profile that cannot be read is logged, stays out of `seen`, and the crawl raises `Unavailable` after the last profile. A profile that does not exist is left out.
+
+The `crawl` of the other classes follows no followers. A profile seed gives that profile. A search text gives up to `social_depth` results of the search.
+
+## Export to JSONL
+
+```bash
+python -m nuvem_de_som.dataset --out soundcloud.jsonl --limit 100 --seeds "black metal"
+```
+
+| Option | Default | Meaning |
+| :--- | :--- | :--- |
+| `--out` | `soundcloud.jsonl` | the file; rows are added at its end |
+| `--limit` | 0 | rows at most, 0 is no limit |
+| `--seeds` | `electronic`, `hip-hop`, `jazz` | search texts or profile addresses |
+| `--delay` | 1.0 | seconds of pause after each row |
+| `--quiet` | off | no progress lines |
+
+One row is one `Entity`. `<out>.seen` holds the profiles that were read. It is written when the crawl ends, not when you stop it. `export_jsonl(path, *, seeds=None, max_artists=0, seen=None, delay=1.0, verbose=False)` of `nuvem_de_som.dataset` does the same and returns the number of rows.
+
 ---
-[← CLI reference](cli.md) · [Home](../README.md)
+[← Prev](converters.md) · [Home](index.md) · [Next →](errors.md)

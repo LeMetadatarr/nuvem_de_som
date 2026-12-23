@@ -1,68 +1,74 @@
-# mediavocab converters
+# Models
+<!-- agent-hint
+covers: fields of Release and Entity, license and genre maps
+source: nuvem_de_som/__init__.py
+generated: no
+verify: python ../.github/scripts/check_examples.py
+see: index.md
+-->
 
-All public methods return `mediavocab` objects directly. No explicit
-conversion step is needed.
+The methods return objects of [`mediavocab`](https://github.com/OpenVoiceOS/mediavocab).
 
-## Release (tracks and sets)
+## Release
 
-`_track_dict_to_release`: `nuvem_de_som/__init__.py:250`
-`_set_dict_to_release`: `nuvem_de_som/__init__.py:357`
+Track and set methods return `Release`.
 
-`search_tracks`, `get_tracks`, `resolve_track`, and `search_sets` return this type.
+| Field | Content |
+| :--- | :--- |
+| `uri` | the address of the track or set |
+| `image` | the artwork, else the avatar of the uploader, else `""` |
+| `stream_mode` | `StreamMode.ON_DEMAND` |
+| `codec` | the mime type of the best stream, tracks only |
+| `bitrate` | `"256"` for `hq`, `"128"` for `sq`, else `""` |
+| `audio_channels` | `"stereo"` when the codec is known, else `""` |
+| `license` | an SPDX id or the value of SoundCloud |
+| `release_date` | the date, or `None` |
+| `external_ids` | `soundcloud_track_id` or `soundcloud_playlist_id`, and `soundcloud_user_id` |
+| `work.title` | the title |
+| `work.media_type` | `MediaType.MUSIC` |
+| `work.runtime` | seconds as a float, or `None`, tracks only |
+| `work.credits[0]` | the uploader: `PERFORMER` for a track, `CREATOR` for a set |
+| `work.extra["artist_url"]` | the profile of the uploader; for a track of a set with no user data, the owner of the set |
+| `work.extra["restriction"]` | `SoundCloudAPI` tracks only, see [Streams](streams.md#restricted-streams) |
+| `work.aka` | the slug of the address |
+| `work.content_genres` | from `genre` and `tag_list` |
+| `work.production_country` | the country of the uploader, tracks only |
+| `work.tracklist` | the tracks of a set, as `Appearance` objects with a position from 1 |
 
-| Field | Type | Source |
-|---|---|---|
-| `release.uri` | `str` | SoundCloud `permalink_url` |
-| `release.image` | `str` | `artwork_url` or uploader `avatar_url`, or `""` when absent |
-| `release.stream_mode` | `StreamMode` | Always `StreamMode.ON_DEMAND` |
-| `release.codec` | `str` | Best transcoding `mime_type` (for example `"audio/mpeg"`) |
-| `release.bitrate` | `str` | `"256"` (hq) or `"128"` (sq) from transcoding quality |
-| `release.audio_channels` | `str` | `"stereo"` when the codec is known, else `""` |
-| `release.license` | `str` | SPDX id (see table below) or the raw SoundCloud value |
-| `release.release_date` | `str \| None` | ISO date from `display_date` or `created_at` |
-| `release.external_ids["soundcloud_track_id"]` | `str` | SoundCloud track numeric id |
-| `release.external_ids["soundcloud_user_id"]` | `str` | SoundCloud uploader numeric id |
-| `release.work.title` | `str` | Track title |
-| `release.work.media_type` | `MediaType` | Always `MediaType.MUSIC` |
-| `release.work.runtime` | `float \| None` | `duration / 1000` seconds |
-| `release.work.credits[0].entity.name` | `str` | Uploader `username` |
-| `release.work.credits[0].relation_role` | `RelationRole` | `PERFORMER` (tracks) or `CREATOR` (sets) |
-| `release.work.extra["artist_url"]` | `str` | `permalink_url` of the user who uploaded this track; the owner of the set only when the track has no user data |
-| `release.work.extra["restriction"]` | `str` | `SoundCloudAPI` only: `"preview"`, `"blocked"` or `"encrypted"`; key absent for a full track |
-| `release.work.aka` | `list[str]` | `[permalink]` (URL slug) |
-| `release.work.content_genres` | `list[str]` | From `genre` and `tag_list`, mapped to `GENRE_*` constants when recognized |
-| `release.work.production_country` | `str` | Uploader `country_code` (ISO 3166 alpha-2) |
-| `release.work.external_ids` | `dict` | Same ids as `release.external_ids` |
+A backend leaves a field empty when its source does not give it. The HTML search gives the title and the address only.
 
-For sets, `release.work.tracklist` is a `list[Appearance]` with positions
-1..N. `release.external_ids["soundcloud_playlist_id"]` is also populated.
+## Entity
 
-Fields marked "SoundCloudAPI only" are empty (`""`, `None`, `[]`) when the
-HTML backend is used, because SoundCloud's search and track HTML does not
-expose them.
+`search_people`, `resolve_user`, `get_followers` and `get_following` return `Entity` with the kind `PERSON`.
 
-## Entity (artists / users)
+| Field | Content |
+| :--- | :--- |
+| `name` | the display name |
+| `external_ids["soundcloud_user_id"]` | the id, when known |
+| `extra["artist_url"]` | the profile address |
+| `extra["image"]` | the avatar, or `""` |
+| `extra["country"]` | the country code |
+| `extra["permalink"]` | the slug |
+| `extra["verified"]` | `"1"` for a verified account; no key if not |
+| `extra["followers_count"]`, `extra["followings_count"]`, `extra["track_count"]` | counts as strings |
 
-`_user_dict_to_entity`: `nuvem_de_som/__init__.py:326`
+A key without a value is not there, except `image`.
 
-`search_people` and `resolve_user` return this type.
+```python
+from mediavocab import Entity, EntityKind
 
-| Field | Type | Source |
-|---|---|---|
-| `entity.name` | `str` | `username` |
-| `entity.kind` | `EntityKind` | Always `EntityKind.PERSON` |
-| `entity.external_ids["soundcloud_user_id"]` | `str` | SoundCloud user numeric id |
-| `entity.extra["artist_url"]` | `str` | Profile `permalink_url` |
-| `entity.extra["image"]` | `str` | `avatar_url` |
-| `entity.extra["country"]` | `str` | `country_code` (when present) |
-| `entity.extra["permalink"]` | `str` | URL slug (when present) |
+entity = Entity(name="Example Artist", kind=EntityKind.PERSON, extra={"followers_count": "12345"})
+print(int(entity.extra.get("followers_count") or 0), bool(entity.extra.get("verified")))
+```
 
-## License mapping
+```text
+12345 False
+```
 
-`_map_license`: `nuvem_de_som/__init__.py:98`
+## License
 
-| SoundCloud value | SPDX id |
-|---|---|
+| SoundCloud value | `license` |
+| :--- | :--- |
 | `no-rights-reserved` | `CC0-1.0` |
 | `cc-by` | `CC-BY-4.0` |
 | `cc-by-nc` | `CC-BY-NC-4.0` |
@@ -70,17 +76,11 @@ expose them.
 | `cc-by-sa` | `CC-BY-SA-4.0` |
 | `cc-by-nc-nd` | `CC-BY-NC-ND-4.0` |
 | `cc-by-nc-sa` | `CC-BY-NC-SA-4.0` |
-| `all-rights-reserved` | `"all-rights-reserved"` (passed through) |
+| `all-rights-reserved` | `all-rights-reserved` |
 
-## Genre mapping
+## Genres
 
-`_build_genres`: `nuvem_de_som/__init__.py:105`
-
-This combines the SoundCloud `genre` field and `tag_list` (space-separated,
-quoted for multi-word tags). Each token is looked up against
-`mediavocab.taxonomy.genre.GENRE_*` constants, trying the token itself, its
-underscore-normalized form, and the `&`-to-`and` variant. Unrecognized
-tokens are kept as-is. Duplicates are discarded.
+`content_genres` joins the `genre` field and the `tag_list` of SoundCloud. Quoted tags of more than one word stay together. A tag that matches a `GENRE_*` constant of `mediavocab.taxonomy.genre` gets its value. Other tags stay as they are, in lower case. Each value occurs one time.
 
 ---
-[← Streams and transcodings](streams.md) · [Home](../README.md) · [Transport →](transport.md)
+[← Prev](streams.md) · [Home](index.md) · [Next →](api.md)

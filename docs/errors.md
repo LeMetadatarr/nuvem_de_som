@@ -1,4 +1,11 @@
 # Errors
+<!-- agent-hint
+covers: error classes, limits, changes for a caller
+source: nuvem_de_som/errors.py
+generated: no
+verify: python ../.github/scripts/check_examples.py
+see: index.md
+-->
 
 A failed call raises one of these classes. All of them are subclasses of
 `SoundCloudError`. You can import them from `nuvem_de_som` or from
@@ -12,7 +19,7 @@ A failed call raises one of these classes. All of them are subclasses of
 | `StreamRestricted` | A subclass of `AccessDenied`: the caller set `allow_restricted=False`, and the track has no full, plain stream | `reason`: `"preview"`, `"blocked"` or `"encrypted"` |
 | `UnreadableReply` | The reply has a layout or a value that the library cannot read | |
 
-```python
+```py
 from nuvem_de_som import NotFound, SoundCloud, SoundCloudError, StreamRestricted
 
 try:
@@ -110,6 +117,9 @@ Every class has `status`, the HTTP status or `None`. HTTP 408 is `Unavailable`.
 Each request has a limit of 10 seconds, and a download has 60. `timeout=` on
 `SoundCloud`, `SoundCloudAPI` and `SoundCloudHTML` replaces both. On
 `SoundCloudYTDLP` it is the socket limit of yt-dlp.
+A request through a FlareSolverr server does not take this value: it has the
+time for one solve and 30 seconds more, 90 seconds at the start. See
+[Transport](transport.md).
 
 | Reply | Class |
 |---|---|
@@ -175,4 +185,4 @@ followers, following and reposts ended early or empty.
 | subclass of `SoundCloudBase` | `resolve_stream(url, prefer)` | must also accept `allow_restricted` |
 
 ---
-[API index](api.md) · [Home](../README.md)
+[← Prev](api.md) · [Home](index.md) · [Next →](transport.md)
