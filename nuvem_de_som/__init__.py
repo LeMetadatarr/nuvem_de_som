@@ -907,7 +907,11 @@ class SoundCloudAPI(SoundCloudBase):
         """Call an API v2 endpoint; refresh client_id automatically on 401/403."""
         item = params.get("url") or params.get("q") or ""
         item = str(item).split("?")[0]
-        what = _clean(f"SoundCloud {urllib.parse.urlsplit(endpoint).path} {item}".strip())
+        try:
+            path = urllib.parse.urlsplit(endpoint).path
+        except ValueError:  # only an address of a reply can be this broken
+            raise UnreadableReply("SoundCloud: an address of a reply cannot be read") from None
+        what = _clean(f"SoundCloud {path} {item}".strip())
         for attempt in range(2):
             limit = {} if self.timeout is None else {"timeout": self.timeout}
             cid = _get_client_id(session=self.session, **limit)

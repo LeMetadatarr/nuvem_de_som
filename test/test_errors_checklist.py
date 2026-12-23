@@ -210,3 +210,19 @@ def test_an_error_below_400_keeps_its_response(status):
     out = raised(requests.TooManyRedirects("loop", response=reply(status)))
     assert out.status is None and out.response.status_code == status
     assert "Dummy123" not in out.response.url
+
+
+@pytest.mark.parametrize("call", ["transcoding", "next page"])
+def test_an_address_that_cannot_be_split_is_unreadable(call):
+    bad = "https://[x/"
+    if call == "transcoding":
+        good = "https://api-v2.soundcloud.com/media/2"
+        sc = nds.SoundCloudAPI(session=BadAddress(transcoded(bad, good), {"url": "https://cdn.example/1"}))
+        assert sc.resolve_stream(ALBUM_URL) == "https://cdn.example/1"
+        sc = nds.SoundCloudAPI(session=BadAddress(transcoded(bad)))
+        with pytest.raises(nds.UnreadableReply):
+            sc.resolve_stream(ALBUM_URL)
+    else:
+        sc = nds.SoundCloudAPI(session=BadAddress(USER, page(TRACK) | {"next_href": bad}))
+        with pytest.raises(nds.UnreadableReply):
+            list(sc.get_tracks(PROFILE, limit=50))
