@@ -214,7 +214,7 @@ _SC_HEADERS = {
 
 # what a message or a cause must not hold: a URL query, the client_id, and the
 # token in the address of a private track
-_SECRETS = re.compile(r"\?[^\s'\"<>)]*|client_id[=:][^\s&'\"<>)]*|/s-[A-Za-z0-9]+")
+_SECRETS = re.compile(r"\?[^\s'\"<>)]*|client_id[=:][^\s&'\"<>)]*|(?:/|%2[Ff])s-[A-Za-z0-9]+")
 
 
 def _clean(text: object) -> str:
@@ -239,6 +239,8 @@ def _reply_of(resp) -> requests.Response:
     clean = requests.Response()
     clean.status_code = resp.status_code
     clean.headers.update(getattr(resp, "headers", None) or {})
+    if "Location" in clean.headers:  # a redirect can name a private link
+        clean.headers["Location"] = _clean(clean.headers["Location"])
     clean.url = _clean(getattr(resp, "url", None) or "")
     clean._content = b""
     return clean
@@ -271,9 +273,29 @@ def _status_error(status: int, headers, what: str, response=None) -> SoundCloudE
 _CALLER_FAULTS = frozenset(("MissingSchema", "InvalidSchema", "InvalidURL", "InvalidHeader"))
 
 
+# a private link: a secret_token, or an s- part after the user and the item
+_PRIVATE = re.compile(r"secret_token=|^[^?#]*//[^/?#]+/[^/?#]+/(?:sets/)?(?!sets/)[^/?#]+/s-[A-Za-z0-9]+(?=[/?#]|$)")
+
+
+def _is_private(url: str, params: dict | None) -> bool:
+    return any(_PRIVATE.search(urllib.parse.unquote(str(value)))
+               for value in (url, *(params or {}).values()))
+
+
+def _takes_private(session) -> bool:
+    """Whether *session* has the ``private`` argument of unblock_requests."""
+    try:
+        from unblock_requests import CloudflareSession  # noqa: PLC0415
+    except ImportError:
+        return False
+    return isinstance(session, CloudflareSession)
+
+
 def _get(session, url: str, what: str, *, from_reply: bool = False, **kwargs):
     """``session.get(url)``, with every failure as a :class:`SoundCloudError`.
     A wrong *url* is a fault of the caller, unless a reply gave it."""
+    if _is_private(url, kwargs.get("params")) and _takes_private(session):
+        kwargs["private"] = True  # never to the web archive, and masked in texts
     try:
         resp = session.get(url, **kwargs)
     except Exception as exc:  # requests, curl_cffi, a challenge
@@ -1428,7 +1450,7 @@ class SoundCloudAPI(SoundCloudBase):
             fname = f"{slug}{digest}.mp3"
 
         fname = self._safe_filename(fname)
-        out = Path(output_dir).expanduser()
+        out = Path(output_dir)
         out.mkdir(parents=True, exist_ok=True)
         dest = out / fname
 
@@ -1781,7 +1803,7 @@ class SoundCloudHTML(SoundCloudBase):
                 if updates:
                     release = release.model_copy(update=updates)
             except Exception as exc:
-                log.debug("Enrichment failed for %s: %s", release.uri, exc)
+                log.debug("Enrichment failed for %s: %s", _clean(release.uri), exc)
             yield release
 
 

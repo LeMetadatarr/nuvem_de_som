@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 
 import requests
 
@@ -34,6 +35,19 @@ log = logging.getLogger(__name__)
 
 ENV_VAR = "NUVEM_TRANSPORT"
 CURL_CFFI = "curl_cffi"
+
+
+class _MaskClientId(logging.Filter):
+    """Masks ``client_id`` in the log lines of unblock_requests."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(re.sub(r"(client_id=)[^&\s]+", r"\1***", a) if isinstance(a, str) else a
+                                for a in record.args)
+        return True
+
+
+logging.getLogger("unblock_requests").addFilter(_MaskClientId())
 
 
 def default_session():
@@ -48,7 +62,9 @@ def default_session():
     if os.environ.get(ENV_VAR) != CURL_CFFI:
         try:
             from unblock_requests import CloudflareSession  # noqa: PLC0415
-            return CloudflareSession(env_prefix="NUVEM", wayback_fallback=True)
+            # NUVEM_WAYBACK_FALLBACK decides when it is set
+            chosen = os.environ.get("NUVEM_WAYBACK_FALLBACK", "").strip()
+            return CloudflareSession(env_prefix="NUVEM", wayback_fallback=None if chosen else True)
         except Exception:
             pass
     if os.environ.get(ENV_VAR) == CURL_CFFI:
