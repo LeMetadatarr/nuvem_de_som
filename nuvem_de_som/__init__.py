@@ -86,7 +86,7 @@ from nuvem_de_som.errors import (
     _HTTPUnreadable, _NoStream, _NotJSON, _RuntimeUnavailable, _RuntimeUnreadable,
     _with_base,
 )
-from nuvem_de_som.transport import default_session
+from nuvem_de_som.transport import default_session, takes_private, warn_no_private, without_archive
 
 from mediavocab import (
     Appearance,
@@ -295,8 +295,8 @@ def _is_private(url: str, params: dict | None) -> bool:
     return False
 
 
-def _takes_private(session) -> bool:
-    """Whether *session* has the ``private`` argument of unblock_requests."""
+def _has_archive(session) -> bool:
+    """Whether *session* is one of unblock_requests, which can ask the Wayback Machine."""
     try:
         from unblock_requests import CloudflareSession  # noqa: PLC0415
     except ImportError:
@@ -315,12 +315,15 @@ def _user_chose_archive(session) -> bool:
 def _get(session, url: str, what: str, *, from_reply: bool = False, **kwargs):
     """``session.get(url)``, with every failure as a :class:`SoundCloudError`.
     A wrong *url* is a fault of the caller, unless a reply gave it."""
-    if _is_private(url, kwargs.get("params")) and _takes_private(session):
+    if _is_private(url, kwargs.get("params")) and _has_archive(session):
         if _user_chose_archive(session):
             log.warning("%s: the address of a private link can go to the Wayback Machine, "
                         "as you chose", _clean(what))
-        else:
+        elif takes_private(session):
             kwargs["private"] = True  # never to the web archive, and masked in texts
+        else:
+            warn_no_private()
+            session = without_archive(session)
     try:
         resp = session.get(url, **kwargs)
     except Exception as exc:  # requests, curl_cffi, a challenge

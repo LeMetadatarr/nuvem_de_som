@@ -23,7 +23,9 @@ The session of row 2 asks the [Wayback Machine](https://web.archive.org) when a 
 - A warning of `unblock_requests` in the log shows that address.
 - The reply can be an old copy.
 
-In the default mode, the address of a private link gets no archive copy, and the log and the error texts do not show its token. Such an address holds `secret_token=`, or a part `s-...` after the track or the set, also inside its query. When the live request fails, the call raises `Unavailable`. This applies to the session of row 2 and to a `CloudflareSession` that you give.
+In the default mode, the address of a private link gets no archive copy, and the log and the error texts do not show its token. Such an address holds `secret_token=`, or a part `s-...` after the track or the set, also inside its query. When the live request fails, the call raises `Unavailable`. This applies to the session of row 2 and to a `CloudflareSession` that you give. A release of `unblock_requests` before 0.4.4a1 cannot mark a link as private: the client then turns the archive off for that link, and one warning names the release to install.
+
+When `unblock_requests` is installed and its session cannot start, a warning says why, and a plain `requests` session is used.
 
 A short link, `on.soundcloud.com/...`, does not show where it leads. The client cannot tell whether it is private, so it can go to the Wayback Machine.
 
