@@ -18,6 +18,7 @@ from mediavocab import (
 )
 
 from nuvem_de_som import cli as cli_module
+from nuvem_de_som import NotFound
 from nuvem_de_som.cli import (
     BACKENDS, _entity_view, _fmt_duration, _interactive_session,
     _play_url, _print_people, _print_tracks, _resolve_and_play,
@@ -201,7 +202,7 @@ class TestResolveAndPlay:
     def test_unresolvable_stream(self):
         runner = CliRunner()
         sc = MagicMock()
-        sc.resolve_stream.return_value = None
+        sc.resolve_stream.side_effect = NotFound("stream of u: the track has no stream")
         with runner.isolation() as (out, err, _):
             with patch("nuvem_de_som.cli._resolve_player", return_value="/p"):
                 _resolve_and_play(sc, "u", None)

@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
+from nuvem_de_som import Unavailable
 from nuvem_de_som import SoundCloudAPI, SoundCloudHTML, SoundCloud
 from nuvem_de_som import transport as transport_mod
 
@@ -190,13 +191,13 @@ def test_call_refreshes_client_id_on_cloudflare_challenge():
 
 
 def test_call_reraises_challenge_on_second_attempt():
-    """If the challenge persists after the refresh+retry, the RuntimeError
-    propagates instead of being swallowed."""
+    """If the challenge persists after the refresh+retry, the call raises
+    Unavailable, with the challenge as its cause."""
     sess = MagicMock()
     sess.get.side_effect = RuntimeError("Cloudflare challenge served")
 
     api = SoundCloudAPI(session=sess)
     with patch("nuvem_de_som._get_client_id", return_value="x" * 32):
-        with pytest.raises(RuntimeError, match="Cloudflare challenge served"):
+        with pytest.raises(Unavailable, match="Cloudflare challenge served"):
             api._call("https://api-v2.soundcloud.com/search/tracks", q="foo")
     assert sess.get.call_count == 2

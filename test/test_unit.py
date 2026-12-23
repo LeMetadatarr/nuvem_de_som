@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
+from nuvem_de_som import NotFound, UnreadableReply
 from nuvem_de_som import SoundCloud, SoundCloudAPI, SoundCloudHTML, SoundCloudYTDLP
 from nuvem_de_som import _invalidate_client_id, _get_client_id
 from nuvem_de_som import (
@@ -105,10 +106,17 @@ class TestParseTrack:
         assert result["artist"] == ""
         assert result["artist_url"] == ""
 
-    def test_artist_url_override(self):
+    def test_artist_url_of_the_uploader_wins(self):
         result = SoundCloudAPI._parse_track(self._track(),
                                             artist_url="https://soundcloud.com/override")
-        assert result["artist_url"] == "https://soundcloud.com/override"
+        assert result["artist_url"] == "https://soundcloud.com/user"
+
+    def test_artist_url_for_a_track_with_no_user(self):
+        track = self._track()
+        del track["user"]
+        result = SoundCloudAPI._parse_track(track,
+                                            artist_url="https://soundcloud.com/owner")
+        assert result["artist_url"] == "https://soundcloud.com/owner"
 
 
 # ---------------------------------------------------------------------------
@@ -170,16 +178,16 @@ class TestPreferValidation:
 
     def test_progressive_accepted(self):
         sc = SoundCloudAPI()
-        with patch.object(sc, "_call", return_value={}):
-            result = sc.resolve_stream("https://soundcloud.com/user/track",
-                                       prefer="progressive")
-        assert result is None  # no transcodings in mock, but no exception
+        with patch.object(sc, "_call", return_value={"kind": "track"}):
+            with pytest.raises(NotFound):  # no transcodings, no ValueError
+                sc.resolve_stream("https://soundcloud.com/user/track",
+                                  prefer="progressive")
 
     def test_hls_accepted(self):
         sc = SoundCloudAPI()
-        with patch.object(sc, "_call", return_value={}):
-            result = sc.resolve_stream("https://soundcloud.com/user/track", prefer="hls")
-        assert result is None
+        with patch.object(sc, "_call", return_value={"kind": "track"}):
+            with pytest.raises(NotFound):
+                sc.resolve_stream("https://soundcloud.com/user/track", prefer="hls")
 
 
 # ---------------------------------------------------------------------------
@@ -287,11 +295,12 @@ class TestOrchestratorFallback:
 
         assert results[0]["title"] == "html"
 
-    def test_resolve_stream_returns_first_non_none(self):
+    def test_resolve_stream_tries_the_next_backend(self):
         sc = SoundCloud()
         api, ytdlp, html = sc._chain
 
-        with patch.object(api, "resolve_stream", return_value=None):
+        with patch.object(api, "resolve_stream",
+                          side_effect=UnreadableReply("unknown layout")):
             with patch.object(ytdlp, "resolve_stream", return_value="https://stream.url"):
                 result = sc.resolve_stream("https://soundcloud.com/user/track")
 
@@ -321,13 +330,15 @@ class TestDownloadTracks:
         ytdlp_backend = sc._ytdlp
         expected = Path("/tmp/track.mp3")
 
-        with patch.object(ytdlp_backend, "download_track", return_value=expected) as m:
+        hls = UnreadableReply("only an HLS stream")
+        with patch.object(sc._api, "download_track", side_effect=hls), \
+                patch.object(ytdlp_backend, "download_track", return_value=expected) as m:
             result = sc.download_track("https://soundcloud.com/user/track")
 
         assert result == expected
         m.assert_called_once_with(
             "https://soundcloud.com/user/track",
-            output_dir=".", verbose=False,
+            output_dir=".", verbose=False, allow_restricted=True,
         )
 
     def test_api_backend_has_download_methods(self):

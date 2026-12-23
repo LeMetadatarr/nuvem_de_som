@@ -60,19 +60,18 @@ CALLS = [
 
 @pytest.mark.parametrize("call", CALLS)
 def test_a_server_error_raises(call):
-    with pytest.raises((requests.HTTPError, RuntimeError)):
+    with pytest.raises(nds.Unavailable):
         call(nds.SoundCloudAPI(session=answering(500)))
 
 
-@pytest.mark.parametrize("call, empty", [
-    (lambda sc: sc.resolve_user(PROFILE), None),
-    (lambda sc: sc.resolve_track(PROFILE), None),
-    (lambda sc: sc.resolve_stream(PROFILE), None),
-    (lambda sc: list(sc.get_followers(PROFILE)), []),
-    (lambda sc: list(sc.get_reposts(PROFILE)), []),
-])
-def test_a_missing_item_stays_empty(call, empty):
-    assert call(nds.SoundCloudAPI(session=answering(404))) == empty
+@pytest.mark.parametrize("call", CALLS[1:-1])
+def test_a_missing_item_raises_not_found(call):
+    with pytest.raises(nds.NotFound):
+        call(nds.SoundCloudAPI(session=answering(404)))
+
+
+def test_the_crawl_leaves_out_a_missing_profile():
+    assert list(nds.SoundCloudAPI(session=answering(404)).crawl([PROFILE])) == []
 
 
 def test_an_empty_answer_stays_empty():
@@ -84,7 +83,7 @@ def test_an_empty_answer_stays_empty():
 def test_the_orchestrator_raises_when_no_backend_answers(method):
     sc = nds.SoundCloud(session=answering(500))
     with patch.object(nds, "_ydl_import", side_effect=ImportError("no yt-dlp")):
-        with pytest.raises(requests.HTTPError):
+        with pytest.raises(nds.Unavailable):
             result = getattr(sc, method)(PROFILE)
             list(result or [])
 
@@ -109,7 +108,7 @@ def test_a_failed_profile_is_tried_in_the_next_run(tmp_path, broken):
     def failing(url, params):
         return (500, {}) if url.endswith(broken) else good(url, params)
 
-    with pytest.raises(RuntimeError, match=PROFILE):
+    with pytest.raises(nds.Unavailable, match=PROFILE):
         export(out, failing, [PROFILE])
     assert PROFILE not in (tmp_path / "out.jsonl.seen").read_text()
     assert export(out, good, [PROFILE]) == 1
@@ -132,7 +131,7 @@ def test_a_failed_follower_is_tried_in_the_next_run(tmp_path):
             return good(url, params)
         return reply
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(nds.Unavailable):
         export(out, graph(True), [PROFILE])
     assert export(out, graph(False), [PROFILE]) == 1
 
@@ -162,6 +161,8 @@ def test_a_stopped_crawl_is_complete_after_the_next_run(tmp_path, stop_after):
 
 
 class Stream:
+    status_code = 200
+
     def __init__(self, chunks, headers=None):
         self.chunks, self.headers = chunks, headers or {}
 
@@ -169,9 +170,6 @@ class Stream:
         return self
 
     def __exit__(self, *args):
-        pass
-
-    def raise_for_status(self):
         pass
 
     def iter_content(self, chunk_size):
@@ -183,15 +181,15 @@ class Stream:
 
 def download(tmp_path, stream):
     api = nds.SoundCloudAPI(session=answering(200, {"title": "t"}))
-    with patch.object(api, "resolve_stream", return_value="https://cdn.example/x"), \
+    with patch.object(api, "resolve_stream", return_value=nds.StreamURL("https://cdn.example/x")), \
             patch.object(nds.requests, "get", return_value=stream):
         return api.download_track(PROFILE, output_dir=str(tmp_path))
 
 
 @pytest.mark.parametrize("stream, error", [
-    (Stream([b"#EXTM3U\n#EXTINF:1,\nx.mp3\n"]), RuntimeError),
-    (Stream([b"ab", requests.ConnectionError("dropped")]), requests.ConnectionError),
-    (Stream([b"ab"], {"Content-Length": "4"}), RuntimeError),
+    (Stream([b"#EXTM3U\n#EXTINF:1,\nx.mp3\n"]), nds.UnreadableReply),
+    (Stream([b"ab", requests.ConnectionError("dropped")]), nds.Unavailable),
+    (Stream([b"ab"], {"Content-Length": "4"}), nds.Unavailable),
 ])
 def test_a_bad_download_leaves_no_file(tmp_path, stream, error):
     with pytest.raises(error):

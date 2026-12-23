@@ -26,7 +26,9 @@ try:
 except ImportError:
     click = None  # type: ignore[assignment]
 
-from nuvem_de_som import SoundCloud, SoundCloudAPI, SoundCloudHTML, SoundCloudYTDLP
+from nuvem_de_som import (
+    SoundCloud, SoundCloudAPI, SoundCloudError, SoundCloudHTML, SoundCloudYTDLP,
+)
 
 
 def _track_view(t) -> dict:
@@ -158,9 +160,10 @@ def _resolve_and_play(sc, track_url: str, player_hint: Optional[str]) -> None:
                    "Install mpv/vlc/ffplay or set --player.", err=True)
         return
     click.echo("Resolving stream …")
-    stream_url = _resolve_stream(sc, track_url)
-    if not stream_url:
-        click.echo("Could not resolve a stream URL.", err=True)
+    try:
+        stream_url = _resolve_stream(sc, track_url)
+    except SoundCloudError as exc:
+        click.echo(f"Could not resolve a stream URL: {exc}", err=True)
         return
     click.echo(f"Playing via {player_path} …")
     _play_url(player_path, stream_url)
@@ -332,7 +335,11 @@ def download(ctx: click.Context, url: str, output_dir: str, playlist: bool) -> N
             sys.exit(1)
     else:
         click.echo(f"Downloading {url} → {output_dir}")
-        path = sc.download_track(url, output_dir=output_dir)
+        try:
+            path = sc.download_track(url, output_dir=output_dir)
+        except SoundCloudError as exc:
+            click.echo(f"Download failed: {exc}", err=True)
+            sys.exit(1)
         if path:
             click.echo(f"Saved: {path}")
         else:

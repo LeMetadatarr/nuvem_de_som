@@ -87,5 +87,7 @@ def test_resolve_user_returns_entity():
 
 def test_resolve_stream_returns_progressive_url():
     url = SoundCloudAPI().resolve_stream(TRACK_URL, prefer="progressive")
+    # the track of the cassette is a Go+ track: SoundCloud serves a preview
+    assert url.restriction == "preview"
     assert isinstance(url, str)
     assert url.startswith("http")
