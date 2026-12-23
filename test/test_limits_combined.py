@@ -68,7 +68,8 @@ def test_search_takes_the_limit(limit, sent):
     assert site.params[-1]["limit"] == sent
 
 
-@pytest.mark.parametrize("limit", ["x", "2.5", 2.5, "-1", [2], float("nan")])
+@pytest.mark.parametrize("limit", ["x", "", [2], {}, object()],
+                         ids=["text", "empty", "list", "dict", "object"])
 @pytest.mark.parametrize("call", [
     lambda sc, limit: sc.get_tracks(PROFILE, limit=limit),
     lambda sc, limit: sc.get_tracks(SETS, limit=limit),

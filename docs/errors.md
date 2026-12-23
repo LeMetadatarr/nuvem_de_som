@@ -47,9 +47,10 @@ second page with such items when nothing has been read, and when the address of
 the next page is not an address. When that address repeats, the list ends with a
 warning if items were read, and raises `UnreadableReply` if none were.
 
-`limit=None` is no limit; a search reads one page. A text of a whole number is
-read as that number. Any other value that is not a whole number raises
-`TypeError`, and no other backend is tried. A call for one item raises
+`limit=None` and `float("inf")` are no limit; a search reads one page. A text
+that is a number is read as that number. Another number (a fraction, a negative
+number, `nan`) does what it did before in each backend. A value that is no
+number raises `TypeError`, and no other backend is tried. A call for one item raises
 `UnreadableReply`. An unknown date or duration does not make an item
 unreadable: `release_date` or `work.runtime` is `None`. A set without a list of
 tracks and a reply without `kind` raise `UnreadableReply`. A set with an empty

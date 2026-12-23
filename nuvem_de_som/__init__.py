@@ -62,6 +62,7 @@ import contextlib
 import hashlib
 import logging
 import math
+import numbers
 import re
 import sys
 import threading
@@ -69,6 +70,7 @@ import traceback
 import urllib.parse
 from abc import ABC, abstractmethod
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Iterator
 
@@ -264,15 +266,36 @@ class _WrongArgument(TypeError):
     """The caller's mistake: no bad reply, and no reason to try another backend."""
 
 
-def _limit(value) -> int | None:
-    """``limit`` as a whole number; ``None`` is no limit."""
-    if value is None or isinstance(value, int):
-        return value
-    if isinstance(value, float) and value.is_integer():
-        return int(value)
-    if isinstance(value, str) and re.fullmatch(r"\s*\d+\s*", value):
-        return int(value)
-    raise _WrongArgument(f"limit must be a whole number or None, not {type(value).__name__}")
+class _OddLimit(TypeError):
+    """A number that cannot cut a list. The next backend may take it."""
+
+
+def _limit(value):
+    """``limit`` as a number; ``None`` is no limit, and so is infinity. A text
+    is read as its number. A number stays itself: each backend does with it
+    what it did before."""
+    number = value
+    if isinstance(value, str):
+        for kind in (int, float):
+            try:
+                number = kind(value)
+                break
+            except ValueError:
+                pass
+    if number is None or number == float("inf"):
+        return None
+    if isinstance(number, float) and number.is_integer():
+        return int(number)
+    if isinstance(number, (numbers.Real, Decimal)):
+        return number
+    raise _WrongArgument(f"limit must be a number or None, not {type(value).__name__}")
+
+
+def _head(items: list, limit) -> list:
+    try:
+        return items[:limit]
+    except TypeError:
+        raise _OddLimit(f"a list cannot be cut at {limit!r}") from None
 
 
 def _debug(what: str, exc: Exception) -> None:
@@ -287,7 +310,7 @@ def _reading(what: str):
     :class:`UnreadableReply`."""
     try:
         yield
-    except _WrongArgument:
+    except (_WrongArgument, _OddLimit):
         raise
     except _BAD_REPLY as exc:
         _debug(what, exc)
@@ -1016,7 +1039,7 @@ class SoundCloudAPI(SoundCloudBase):
         tracks = resource.get("tracks")
         if not isinstance(tracks, list):
             raise UnreadableReply(f"{what}: the set has no list of tracks")
-        tracks = tracks[:limit]
+        tracks = _head(tracks, limit)
         items = _Items(what)
         # a long set names its later tracks by id only
         ids = [str(t["id"]) for t in tracks if isinstance(t, dict)
@@ -1453,12 +1476,15 @@ class SoundCloudHTML(SoundCloudBase):
             soup = self._get_soup(
                 f"https://soundcloud.com/search/{kind}?q=" + urllib.parse.quote(str(query)))
 
+            headings = [h2 for number, h2 in enumerate(soup.find_all("h2"))
+                        if limit is None or not number >= limit]
+
             def linked(h2):
                 a = h2.find("a")
                 return convert(a.get_text(strip=True), self._abs(a.get("href", ""))) if a else None
 
             items = _Items(what)
-            yield from items.each(soup.find_all("h2")[:limit], linked)
+            yield from items.each(headings, linked)
             items.end()
 
     def search_tracks(self, query: str, limit: int = 10) -> Iterator[Release]:
