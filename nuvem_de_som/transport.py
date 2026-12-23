@@ -13,7 +13,10 @@ Selection
    ``CloudflareSession`` (a drop-in ``requests.Session`` with anti-bot
    handling, an escalation ladder, and Wayback fallback). This is the
    default when the ``stealth`` extra is installed and no transport is
-   forced via the environment.
+   forced via the environment. ``NUVEM_WAYBACK_FALLBACK=0`` turns the
+   fallback off. By default the address of a private link gets no archive
+   copy; ``NUVEM_WAYBACK_FALLBACK=private`` or ``NUVEM_TRANSPORT=wayback``
+   sends it there.
 3. Otherwise → plain ``requests.Session()``.
 
 Users can also pass any compatible session directly via the ``session=`` kwarg
@@ -48,7 +51,10 @@ def default_session():
     if os.environ.get(ENV_VAR) != CURL_CFFI:
         try:
             from unblock_requests import CloudflareSession  # noqa: PLC0415
-            return CloudflareSession(env_prefix="NUVEM", wayback_fallback=True)
+            # NUVEM_WAYBACK_FALLBACK decides when it is set
+            chosen = os.environ.get("NUVEM_WAYBACK_FALLBACK", "").strip().lower()
+            return CloudflareSession(env_prefix="NUVEM",
+                                     wayback_fallback=True if chosen in ("", "private") else None)
         except Exception:
             pass
     if os.environ.get(ENV_VAR) == CURL_CFFI:

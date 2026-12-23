@@ -23,12 +23,15 @@ from typing import List, Optional
 
 try:
     import click
-except ImportError:
-    click = None  # type: ignore[assignment]
+except ImportError as error:
+    raise ImportError('nds requires click: pip install "nuvem_de_som[cli]"') from error
 
 from nuvem_de_som import (
     SoundCloud, SoundCloudAPI, SoundCloudError, SoundCloudHTML, SoundCloudYTDLP,
 )
+
+
+NO_DOWNLOAD = "the html backend cannot download; use --backend auto, api or ytdlp"
 
 
 def _track_view(t) -> dict:
@@ -215,6 +218,9 @@ def _interactive_session(sc, tracks: List[dict], people: List[dict],
         if action in ("p", "play"):
             _resolve_and_play(sc, track["url"], player_hint)
         elif action in ("d", "download"):
+            if isinstance(sc, SoundCloudHTML):
+                click.echo(f"  {NO_DOWNLOAD}", err=True)
+                continue
             out = click.prompt("  Output dir", default=".", show_default=True)
             try:
                 path = sc.download_track(track["url"], output_dir=out)
@@ -326,6 +332,8 @@ def play(ctx: click.Context, url: str) -> None:
 def download(ctx: click.Context, url: str, output_dir: str, playlist: bool) -> None:
     """Download a track (or full playlist) to disk."""
     sc = ctx.obj["sc"]
+    if isinstance(sc, SoundCloudHTML):
+        raise click.ClickException(NO_DOWNLOAD)
     if playlist:
         click.echo(f"Downloading playlist {url} → {output_dir}")
         try:
@@ -348,9 +356,6 @@ def download(ctx: click.Context, url: str, output_dir: str, playlist: bool) -> N
 
 
 def main() -> None:
-    if click is None:
-        print("nds requires click: pip install \"nuvem_de_som[cli]\"", file=sys.stderr)
-        sys.exit(1)
     cli(obj={})
 
 

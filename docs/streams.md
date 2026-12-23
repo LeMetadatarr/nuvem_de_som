@@ -54,7 +54,7 @@ paths = sc.download_playlist(artist_or_set_url, output_dir="music")
 
 `SoundCloudAPI.download_playlist` saves all tracks into a folder with the name of the artist of the first track. `SoundCloudAPI.download_tracks` logs each failure, and raises the last one when all tracks failed.
 
-`SoundCloudYTDLP` keeps the format of the stream. The name is `Uploader - Title`, or `Uploader/Title` for a list. `download_track` returns `None` when yt-dlp saves no file. Give it a full path: it does not expand `~` in `output_dir`.
+`SoundCloudYTDLP` keeps the format of the stream. The name is `Uploader - Title`, or `Uploader/Title` for a list. `download_track` returns `None` when yt-dlp saves no file. It expands `~` in `output_dir`.
 
 ---
 [← Prev](backends.md) · [Home](index.md) · [Next →](converters.md)

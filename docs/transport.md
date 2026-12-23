@@ -12,16 +12,27 @@ Give any object with a `get` method as `session=` to `SoundCloudAPI`, `SoundClou
 | Order | Condition | Session |
 | :--- | :--- | :--- |
 | 1 | `NUVEM_TRANSPORT=curl_cffi` | `curl_cffi` as Chrome. Without the package: a warning and `requests.Session` |
-| 2 | `unblock_requests` is installed, as with the `stealth` extra | `CloudflareSession(env_prefix="NUVEM", wayback_fallback=True)` |
+| 2 | `unblock_requests` is installed, as with the `stealth` extra | `CloudflareSession(env_prefix="NUVEM")`, with the Wayback Machine on |
 | 3 | else | `requests.Session` |
 
 ## Caution: the Wayback Machine
 
-The session of row 2 asks the [Wayback Machine](https://web.archive.org) when a `GET` gets no answer or a block page. The variable `NUVEM_WAYBACK_FALLBACK` does not turn this off.
+The session of row 2 asks the [Wayback Machine](https://web.archive.org) when a `GET` gets no answer or a block page. `NUVEM_WAYBACK_FALLBACK=0` turns this off.
 
-- The address goes to web.archive.org. For an API call it holds the `client_id` and the address of the track or profile, with the token of a private link.
-- A warning in the log shows that address. It masks values that look like a token, but the token of a private link stays visible.
+- The address goes to web.archive.org. For an API call it holds the `client_id`, which is the public id of the web player, and the address of the track or profile.
+- A warning of `unblock_requests` in the log shows that address.
 - The reply can be an old copy.
+
+In the default mode, the address of a private link gets no archive copy, and the log and the error texts do not show its token. Such an address holds `secret_token=`, or a part `s-...` after the track or the set, also inside its query. When the live request fails, the call raises `Unavailable`. This applies to the session of row 2 and to a `CloudflareSession` that you give.
+
+A short link, `on.soundcloud.com/...`, does not show where it leads. The client cannot tell whether it is private, so it can go to the Wayback Machine.
+
+Two settings send the address of a private link to the Wayback Machine, with a warning in the log:
+
+- `NUVEM_WAYBACK_FALLBACK=private`: after a failed live request, as for each other address.
+- `NUVEM_TRANSPORT=wayback`: the mode reads copies only.
+
+`unblock_requests` itself refuses an address whose own query has `secret_token`, with each of the two settings.
 
 To send requests to SoundCloud only, set `NUVEM_TRANSPORT=curl_cffi` or give a session:
 
@@ -34,7 +45,7 @@ sc = SoundCloudAPI(session=requests.Session())
 
 ## Variables of the session of row 2
 
-`unblock_requests` reads `NUVEM_TRANSPORT` (`requests`, `wayback`, `flaresolverr`, `browserless`), `NUVEM_FLARESOLVERR_URL` and `NUVEM_BROWSERLESS_URL`. See [its documentation](https://github.com/LeMetadatarr/unblock_requests). The mode `wayback` reads copies only.
+`unblock_requests` reads `NUVEM_TRANSPORT` (`requests`, `wayback`, `flaresolverr`, `browserless`), `NUVEM_WAYBACK_FALLBACK` (`1`, `0` or `private`), `NUVEM_FLARESOLVERR_URL` and `NUVEM_BROWSERLESS_URL`. See [its documentation](https://github.com/LeMetadatarr/unblock_requests). The mode `wayback` reads copies only.
 
 ## Requests that do not use the session
 

@@ -102,7 +102,9 @@ be an `AttributeError`.
 A malformed URL or header of the caller raises the error of `requests`, or of
 `curl_cffi` with that transport, because the argument is wrong. A malformed
 address that a reply gave (the next page, a transcoding, a download) is
-`Unavailable`, which is also that error.
+`Unavailable`, which is also that error. A next page or a transcoding address
+that cannot be split into its parts, such as `https://[x/`, is
+`UnreadableReply`.
 
 An error of the session that carries a reply with a status of 400 or more, for
 example from a `raise_for_status` hook, gives the class of that status, which is
