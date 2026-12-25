@@ -488,7 +488,7 @@ class TestTrackEnrichmentRoundtrip:
         assert rel.bitrate == "256"
         assert rel.audio_channels == "stereo"
         assert rel.release_date == "2024-01-15"
-        assert rel.work.production_country == "PT"
+        assert rel.work.publication_country == "PT"
         assert rel.work.aka == ["t"]
         assert "electronic" in rel.work.content_genres
 
@@ -499,3 +499,20 @@ class TestTrackEnrichmentRoundtrip:
             _track_dict_to_release({
                 "title": "T", "url": "u", "release_date": "not-a-date",
             })
+
+
+@pytest.mark.parametrize("country", ["PT", ""])
+def test_the_country_of_a_track_is_in_the_slot_of_music(country):
+    from mediavocab import Work
+    from mediavocab.text.compare import work_hash
+
+    work = _track_dict_to_release({"title": "T", "url": "u", "artist": "A", "country": country}).work
+    slots = {"production_country", "publication_country", "broadcaster_country"}
+    expected = Work(**work.model_dump(exclude=slots), publication_country=country)
+
+    assert work == expected
+    assert work.model_dump() == expected.model_dump()
+    assert work_hash(work) == work_hash(expected)
+    # an older release wrote the slot of films; the hash is the same
+    older = Work(**work.model_dump(exclude=slots), production_country=country)
+    assert work_hash(work) == work_hash(older)
