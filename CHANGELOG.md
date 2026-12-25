@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.8a2](https://github.com/LeMetadatarr/nuvem_de_som/tree/1.0.8a2) (2026-12-25)
+
+[Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/1.0.8a1...1.0.8a2)
+
+**Merged pull requests:**
+
+- test: read the one country field [\#78](https://github.com/LeMetadatarr/nuvem_de_som/pull/78) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.0.8a1](https://github.com/LeMetadatarr/nuvem_de_som/tree/1.0.8a1) (2026-12-25)
 
 [Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/1.0.7a1...1.0.8a1)
