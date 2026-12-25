@@ -32,7 +32,7 @@ Track and set methods return `Release`.
 | `work.extra["restriction"]` | `SoundCloudAPI` tracks only, see [Streams](streams.md#restricted-streams) |
 | `work.aka` | the slug of the address |
 | `work.content_genres` | from `genre` and `tag_list` |
-| `work.production_country` | the country of the uploader, tracks only |
+| `work.country` | the country of the uploader, tracks only |
 | `work.tracklist` | the tracks of a set, as `Appearance` objects with a position from 1 |
 
 A backend leaves a field empty when its source does not give it. The HTML search gives the title and the address only.
