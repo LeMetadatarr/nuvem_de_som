@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.8a1](https://github.com/LeMetadatarr/nuvem_de_som/tree/1.0.8a1) (2026-12-25)
+
+[Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/1.0.7a1...1.0.8a1)
+
+**Merged pull requests:**
+
+- fix: put the country of a SoundCloud user in the slot of music [\#76](https://github.com/LeMetadatarr/nuvem_de_som/pull/76) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.0.7a1](https://github.com/LeMetadatarr/nuvem_de_som/tree/1.0.7a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/nuvem_de_som/compare/1.0.6a1...1.0.7a1)
