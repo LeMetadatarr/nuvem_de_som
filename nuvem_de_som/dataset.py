@@ -35,14 +35,20 @@ def export_jsonl(
 ) -> int:
     """Crawl from *seeds* and append one row for each artist to *path*.
 
-    ``<path>.seen`` lists the profiles that were read. It is written when the
-    crawl ends, not when it is stopped: the profiles still to visit are not
-    saved, so the next run must start from the seeds again.
+    ``<path>.seen`` lists profiles already read. ``<path>.pending`` holds failed
+    and unvisited profiles. Both are updated when the crawl ends, not when
+    it is interrupted.
     Raises ``Unavailable`` after the crawl if a seed or a profile could not be
     read.
     """
     path = Path(path)
     sidecar = Path(str(path) + ".seen")
+    backlog = Path(str(path) + ".pending")
+    pending = []
+    if backlog.exists():
+        pending = json.loads(backlog.read_text(encoding="utf-8"))
+        if not isinstance(pending, list) or not all(isinstance(url, str) for url in pending):
+            raise ValueError(f"Expected a list of profile URLs in {backlog}")
 
     if seen is None:
         seen = set()
@@ -52,6 +58,13 @@ def export_jsonl(
             if line:
                 seen.add(line)
 
+    def save_progress():
+        if pending:
+            backlog.write_text(json.dumps(pending), encoding="utf-8")
+        sidecar.write_text("\n".join(sorted(seen)) + "\n")
+        if not pending:
+            backlog.unlink(missing_ok=True)
+
     if seeds is None:
         seeds = list(_DEFAULT_SEEDS)
 
@@ -59,7 +72,7 @@ def export_jsonl(
     api = SoundCloudAPI()
     with path.open("a", encoding="utf-8") as fout:
         try:
-            for entity in api.crawl(seeds, max_artists=max_artists, seen=seen):
+            for entity in api.crawl(seeds, max_artists=max_artists, seen=seen, pending=pending):
                 row = _entity_to_dict(entity)
                 fout.write(json.dumps(row, default=str) + "\n")
                 fout.flush()
@@ -69,10 +82,10 @@ def export_jsonl(
                 if delay > 0:
                     time.sleep(delay)
         except SoundCloudError:  # raised by crawl() after its last profile
-            sidecar.write_text("\n".join(sorted(seen)) + "\n")
+            save_progress()
             raise
 
-    sidecar.write_text("\n".join(sorted(seen)) + "\n")
+    save_progress()
     return count
 
 
