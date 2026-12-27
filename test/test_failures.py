@@ -95,10 +95,10 @@ def test_the_orchestrator_keeps_an_empty_answer():
         assert list(sc.search_tracks("q")) == []
 
 
-def export(out, reply, seeds, delay=0):
+def export(out, reply, seeds, delay=0, max_artists=0):
     api = nds.SoundCloudAPI(session=Session(reply))
     with patch.object(dataset, "SoundCloudAPI", return_value=api):
-        return dataset.export_jsonl(out, seeds=seeds, delay=delay)
+        return dataset.export_jsonl(out, seeds=seeds, delay=delay, max_artists=max_artists)
 
 
 @pytest.mark.parametrize("broken", ["/resolve", "/followers", "/followings"])
@@ -116,8 +116,6 @@ def test_a_failed_profile_is_tried_in_the_next_run(tmp_path, broken):
     assert len(out.read_text().splitlines()) == 1
 
 
-@pytest.mark.xfail(strict=True, reason="the crawl frontier is not saved: a failed "
-                                       "follower of a seen profile is not found again")
 def test_a_failed_follower_is_tried_in_the_next_run(tmp_path):
     out = tmp_path / "out.jsonl"
     follower = "https://soundcloud.com/b"
@@ -133,7 +131,37 @@ def test_a_failed_follower_is_tried_in_the_next_run(tmp_path):
 
     with pytest.raises(nds.Unavailable):
         export(out, graph(True), [PROFILE])
+    with pytest.raises(nds.Unavailable):
+        export(out, graph(True), [PROFILE])
     assert export(out, graph(False), [PROFILE]) == 1
+    assert export(out, graph(False), [PROFILE]) == 0
+    assert not (tmp_path / "out.jsonl.pending").exists()
+    rows = [json.loads(line) for line in out.read_text().splitlines()]
+    assert [row["extra"]["artist_url"] for row in rows] == [PROFILE, follower]
+
+
+def test_an_invalid_pending_file_is_not_overwritten(tmp_path):
+    pending = tmp_path / "out.jsonl.pending"
+    pending.write_text("{}")
+    with pytest.raises(ValueError, match="profile URLs"):
+        export(tmp_path / "out.jsonl", good, [PROFILE])
+    assert pending.read_text() == "{}"
+
+
+def test_a_limited_export_resumes_with_unvisited_followers(tmp_path):
+    out = tmp_path / "out.jsonl"
+    followers = ["https://soundcloud.com/b", "https://soundcloud.com/c"]
+
+    def graph(url, params):
+        if url.endswith("/followers"):
+            return 200, {"collection": [user(u) for u in followers]}
+        return good(url, params)
+
+    for _ in range(3):
+        assert export(out, graph, [PROFILE], max_artists=1) == 1
+    assert export(out, graph, [PROFILE]) == 0
+    rows = [json.loads(line) for line in out.read_text().splitlines()]
+    assert [row["extra"]["artist_url"] for row in rows] == [PROFILE, *followers]
 
 
 @pytest.mark.parametrize("stop_after", [1, 5, 11])

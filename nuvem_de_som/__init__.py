@@ -1325,6 +1325,7 @@ class SoundCloudAPI(SoundCloudBase):
         social_depth: int = 50,
         max_artists: int = 0,
         seen: set[str] | None = None,
+        pending: list[str] | None = None,
     ) -> Iterator[Entity]:
         """Yield Entity objects via social-graph BFS from seed profile URLs.
 
@@ -1350,6 +1351,9 @@ class SoundCloudAPI(SoundCloudBase):
             caller resume across multiple ``crawl()`` calls without revisiting
             the same profiles.  The set is mutated in-place. Only a profile
             that was read in full is added to it.
+        pending:
+            Profile URLs left by a previous crawl. At the end, replace the
+            list contents with failed and unvisited profiles for the next run.
 
         Raises :class:`Unavailable` after the last profile if a seed or a
         profile could not be read. A profile that does not exist is left out.
@@ -1359,7 +1363,7 @@ class SoundCloudAPI(SoundCloudBase):
         if seen is None:
             seen = set()
 
-        frontier: deque[str] = deque()
+        frontier: deque[str] = deque(pending or ())
         errors: list[tuple[str, Exception]] = []
 
         # Resolve seeds: queries → profile URLs
@@ -1409,6 +1413,11 @@ class SoundCloudAPI(SoundCloudBase):
             yielded += 1
             if max_artists and yielded >= max_artists:
                 break
+
+        if pending is not None:
+            # A seen parent will not be expanded again on the next run.
+            pending[:] = sorted(tried - seen)
+            pending.extend(dict.fromkeys(url for url in frontier if url not in seen and url not in tried))
 
         if errors:
             raise _crawl_error(errors)
